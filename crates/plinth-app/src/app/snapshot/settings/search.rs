@@ -815,6 +815,9 @@ fn settings_and_menus_geometric_bounds_hold_in_zh_and_en() {
             (layout.row(Setting::SidebarSurface).unwrap().row.y - layout.body.y - 42.)
                 .clamp(0., layout.max_scroll());
         shoot(&mut app, &format!("workspace-interface-{ltag}"));
+        app.settings_show_page(SettingsPage::Editor);
+        app.settings.scroll = 0.;
+        shoot(&mut app, &format!("prose-tab-{ltag}"));
     }
     let mut violations: Vec<String> = Vec::new();
 

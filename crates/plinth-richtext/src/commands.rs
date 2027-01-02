@@ -51,9 +51,6 @@ pub use template::{TemplatePlacement, plan_template_placement};
 pub use trigger::*;
 pub use writing::*;
 
-/// 普通正文每级两个全角空格。四个 ASCII 空格可能把段落变成缩进代码。
-pub(crate) const PROSE_TAB: &str = "\u{3000}\u{3000}";
-
 /// 实时编辑预览中可由内核识别的平台无关按键。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LiveKey {

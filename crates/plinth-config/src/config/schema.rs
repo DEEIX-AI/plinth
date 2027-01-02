@@ -912,6 +912,7 @@ impl Config {
         bool_field!("hideSyntax", markdown_hide_syntax),
         bool_field!("autoPair", markdown_auto_pair),
         bool_field!("tabEscape", markdown_tab_escape),
+        bool_field!("proseTabAscii", markdown_prose_tab_ascii),
         bool_field!("newDocumentDefaultH1", markdown_new_doc_default_h1),
         bool_field!("collapseTallBlocks", markdown_collapse_tall_blocks),
         bool_field!("typoraHeadingShortcuts", markdown_heading_shortcuts_typora),

@@ -1084,6 +1084,11 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
                     "Press Tab to jump out of closing pairs/delimiters. 按 Tab 跳出闭合括号与格式符。",
                 ),
                 b(
+                    "proseTabAscii",
+                    false,
+                    "Insert two ASCII spaces instead of two ideographic spaces at the start of a paragraph on Tab. 正文段首按 Tab 时写入两个半角空格，默认写入两个全角空格。",
+                ),
+                b(
                     "newDocumentDefaultH1",
                     false,
                     "Pre-fill new notes with an H1 heading (# ). 新建笔记默认带一级标题。",

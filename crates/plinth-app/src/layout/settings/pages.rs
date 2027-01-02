@@ -434,6 +434,7 @@ fn editor_sections() -> Vec<Section> {
                 Setting::MarkdownHideSyntax,
                 Setting::SelectionToolbar,
                 Setting::MarkdownLinkClick,
+                Setting::ProseTabIndent,
                 Setting::SourceDiffSettings,
             ],
         ),

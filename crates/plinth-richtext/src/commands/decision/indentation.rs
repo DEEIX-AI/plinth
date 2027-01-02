@@ -4,6 +4,8 @@ use plinth_markdown::list_syntax::{parse_list_line, parse_quote_prefix};
 // 全角空格有一个汉字的宽度，在 CommonMark 中属于正文。普通空格或制表符
 // 会改变后续行所需的列表缩进列，或把独立段落解析为缩进代码。
 pub(super) const PROSE_INDENT: char = '\u{3000}';
+const PROSE_TAB: &str = "\u{3000}\u{3000}";
+const ASCII_TAB: &str = "  ";
 
 impl KeyContext<'_> {
     // 跨行选区按原文起点判断归属，保留真实选区方向。只有整个选区都在同一个
@@ -144,6 +146,7 @@ impl KeyContext<'_> {
     ) -> Option<KeyPlan> {
         let (first, last, caret) = writing::selected_lines(self.rope, self.selection);
         let mut changes = Vec::new();
+        let mut prose_tab = None;
         let mut delta = 0isize;
         let width = if indent == "\t" {
             tab_width
@@ -206,17 +209,21 @@ impl KeyContext<'_> {
                 return None;
             }
             // 已有缩进代码和混合选区中的非正文块不可当作可编辑的段首。
+            let ascii = body.len() - body.trim_start_matches([' ', '\t']).len();
             if list.is_none()
                 && heading.is_none()
-                && plinth_markdown::list_syntax::indent_columns(
-                    &body[..body.len() - body.trim_start_matches([' ', '\t']).len()],
-                ) >= 4
+                && plinth_markdown::list_syntax::indent_columns(&body[..ascii]) >= 4
             {
                 continue;
             }
             // 列表首项和续段仍用原来的单格正文缩进，保留结构前缀。
             let prose = list.is_none() && marker == quote && heading.is_none();
             let (pos, removed, inserted) = if reverse {
+                let width = if prose && self.ascii_prose_tab {
+                    ASCII_TAB.len()
+                } else {
+                    width
+                };
                 let Some(range) = outdent_range(&text, start..end, at, width, prose) else {
                     // 续段已经退到内容列，不能交还普通编辑器继续删列表前缀。
                     if caret.is_some() && list.is_none() && marker > quote {
@@ -232,7 +239,23 @@ impl KeyContext<'_> {
                 let unit = if heading.is_some() || at > end {
                     indent.to_owned()
                 } else if prose {
-                    PROSE_TAB.to_owned()
+                    // 不能把段首已有的空格补成缩进代码，也不能回落到源码 Tab。
+                    if self.ascii_prose_tab && at <= start + ascii && ascii + ASCII_TAB.len() >= 4 {
+                        if caret.is_some() {
+                            return Some(KeyPlan::Consume);
+                        }
+                        continue;
+                    }
+                    let spaces = if self.ascii_prose_tab {
+                        ASCII_TAB
+                    } else {
+                        PROSE_TAB
+                    };
+                    if caret.is_some() {
+                        let from = self.selection.head;
+                        prose_tab = Some(CharOffset::range(from..from + spaces.chars().count()));
+                    }
+                    spaces.to_owned()
                 } else {
                     PROSE_INDENT.to_string()
                 };
@@ -251,12 +274,10 @@ impl KeyContext<'_> {
             return (!self.selection.is_empty()).then_some(KeyPlan::Consume);
         }
         let after = plinth_core::edit::shift_selection(self.selection, &changes);
-        Some(KeyPlan::Indent(Transaction::new(
-            changes,
-            self.selection,
-            after,
-            EditKind::Other,
-        )))
+        Some(KeyPlan::Indent {
+            tx: Transaction::new(changes, self.selection, after, EditKind::Other),
+            prose_tab,
+        })
     }
 }
 

@@ -2,7 +2,7 @@
 //! similar-looking line, a cursor drawn last frame, or a revision number.
 
 use super::{CharOffset, CharRange, EditPlan, EditTransient, LiveState, ParagraphRetraction};
-use crate::commands::{KeyPlan, PROSE_TAB};
+use crate::commands::KeyPlan;
 use crate::lifecycle::EditPoint;
 use plinth_core::{History, Selection};
 
@@ -75,24 +75,12 @@ impl Recorded {
 
 impl<D: Copy + Eq> LiveState<D> {
     /// 只记录单光标 Tab 提交的整级缩进。原文中已有的全角空格仍可逐个删除。
-    pub fn record_indent(&mut self, point: EditPoint<D>, history: &History) {
-        let Some(tx) = history.applied_transaction(point.history) else {
-            return;
+    pub fn record_prose_tab(&mut self, point: EditPoint<D>, range: CharRange) {
+        self.transient = EditTransient::ProseIndent {
+            document: point.document,
+            revision: point.revision,
+            range,
         };
-        if let [change] = tx.changes.as_slice()
-            && change.removed.is_empty()
-            && change.inserted == PROSE_TAB
-            && tx.before == Selection::point(change.start)
-            && tx.after == point.selection
-            && tx.after.is_empty()
-            && tx.after.head == change.start + PROSE_TAB.chars().count()
-        {
-            self.transient = EditTransient::ProseIndent {
-                document: point.document,
-                revision: point.revision,
-                range: CharOffset::range(change.start..tx.after.head),
-            };
-        }
     }
 
     /// 光标离开或文档再次修改后，退格不再收回整级缩进。

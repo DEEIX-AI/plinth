@@ -158,6 +158,9 @@ impl App {
                 plinth_config::BulletMarker::Asterisk => 1,
                 plinth_config::BulletMarker::Plus => 2,
             },
+            Setting::ProseTabIndent => {
+                usize::from(self.config.markdown_prose_tab_ascii == Some(true))
+            }
             Setting::MarkdownIndentSize => {
                 match self.config.markdown_indent_size.unwrap_or_default() {
                     plinth_config::MarkdownIndentSize::Two => 0,
@@ -381,6 +384,11 @@ impl App {
                 if let Some(&choice) = plinth_config::BulletMarker::ALL.get(index) {
                     self.set_markdown_bullet_marker(choice);
                 }
+            }
+            Setting::ProseTabIndent if index < 2 => {
+                self.config.markdown_prose_tab_ascii = (index == 1).then_some(true);
+                self.save_config();
+                self.request_redraw();
             }
             Setting::MarkdownIndentSize => {
                 if let Some(&choice) = plinth_config::MarkdownIndentSize::ALL.get(index) {

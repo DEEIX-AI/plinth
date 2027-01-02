@@ -50,6 +50,7 @@ impl Setting {
             Setting::MarkdownAutoPair => t!("settings-markdown-auto-pair"),
             Setting::MarkdownShortcuts => t!("settings-markdown-shortcuts"),
             Setting::MarkdownTabEscape => t!("settings-markdown-tab-escape"),
+            Setting::ProseTabIndent => t!("settings-prose-tab"),
             Setting::OpenFolder => t!("settings-open-folder"),
             Setting::DropFolder => t!("settings-drop-folder"),
             Setting::ImageWorkspaceOverride => t!("settings-workspace-image-folder"),
@@ -309,6 +310,7 @@ impl Setting {
             Setting::MarkdownAutoPair => Some(t!("settings-markdown-auto-pair-desc")),
             Setting::MarkdownShortcuts => Some(t!("settings-markdown-shortcuts-desc")),
             Setting::MarkdownTabEscape => Some(t!("settings-markdown-tab-escape-desc")),
+            Setting::ProseTabIndent => Some(t!("settings-prose-tab-desc")),
             Setting::MarkdownCodeLineNumbers => {
                 Some(t!("settings-markdown-code-line-numbers-desc"))
             }
@@ -613,6 +615,7 @@ impl Setting {
             | Setting::MarkdownFrontMatterView
             | Setting::MarkdownBulletMarker
             | Setting::MarkdownIndentSize
+            | Setting::ProseTabIndent
             | Setting::MarkdownMathAlign
             | Setting::TrashDestination
             | Setting::DefaultFileExtension

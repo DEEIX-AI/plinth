@@ -6,6 +6,62 @@ const LEFT: Action = Key(NamedKey::ArrowLeft);
 const RIGHT: Action = Key(NamedKey::ArrowRight);
 
 #[test]
+fn prose_tab_preference_changes_only_future_paragraph_edits() {
+    use crate::layout::Setting;
+    for (prefix, body) in [("", "English"), ("前文\r\n\r\n> ", "正文"), (" ", "Text")] {
+        let source = format!("{prefix}{body}");
+        let (mut app, dir) = open_case("md-prose-tab", &source, prefix, |_| {});
+        let path = dir.file("config.json");
+        app.store.config_path = Some(path.clone());
+        assert_eq!(app.segmented_index(Setting::ProseTabIndent), 0);
+        app.set_segmented_choice(Setting::MarkdownIndentSize, 1);
+        app.set_segmented_choice(Setting::ProseTabIndent, 1);
+        let (saved, issues) = plinth_config::Config::load_from(&path);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(saved.markdown_prose_tab_ascii, Some(true));
+        assert_eq!(app.segmented_index(Setting::ProseTabIndent), 1);
+        for (key, gap) in [
+            (TAB, "  "),
+            (BACK, ""),
+            (Undo, "  "),
+            (Redo, ""),
+            (TAB, "  "),
+            (TAB, "  "),
+            (Outdent, ""),
+        ] {
+            key.apply(&mut app);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), format!("{prefix}{gap}|{body}"), "{key:?}");
+        }
+        TAB.apply(&mut app);
+        app.set_segmented_choice(Setting::ProseTabIndent, 0);
+        let (reset, issues) = plinth_config::Config::load_from(&path);
+        assert!(issues.is_empty(), "{issues:?}");
+        assert_eq!(reset.markdown_prose_tab_ascii, None);
+        assert_eq!(with_caret(&app), format!("{prefix}  |{body}"));
+        TAB.apply(&mut app);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), format!("{prefix}  　　|{body}"));
+    }
+}
+
+#[test]
+fn ascii_prose_tab_does_not_pair_preexisting_spaces_or_heading_indents() {
+    for (prefix, press_tab, left) in [("  ", false, " "), ("# ", true, "#  ")] {
+        let source = format!("{prefix}Text");
+        let (mut app, _dir) = open_case("md-tab-back", &source, prefix, |app| {
+            app.set_segmented_choice(crate::layout::Setting::ProseTabIndent, 1);
+        });
+        if press_tab {
+            TAB.apply(&mut app);
+        }
+        BACK.apply(&mut app);
+        settle(&mut app);
+        assert_eq!(with_caret(&app), format!("{left}|Text"));
+    }
+}
+
+#[test]
 fn heading_gap_is_visible_and_navigable() {
     for prefix in ["# ", "## ", "### ", "#### ", "##### ", "###### ", "> ## "] {
         let anchor = format!("上一段\n\n{prefix}");

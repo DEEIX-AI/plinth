@@ -1649,7 +1649,7 @@ fn prose_tab_inserts_two_ideographic_spaces_regardless_of_source_indent() {
             Selection::point(0),
             LineEnding::Lf,
         );
-        let Some(KeyPlan::Indent(tx)) = ctx.tab(false, indent, 4, false) else {
+        let Some(KeyPlan::Indent { tx, .. }) = ctx.tab(false, indent, 4, false) else {
             panic!("expected a paragraph indent");
         };
         tx.apply(&mut rope);
@@ -1679,7 +1679,7 @@ fn list_indent_keeps_its_owner_between_large_unselected_rows() {
                 KeyContext::new(SourceBridge::new(&rope, &stale, 2, Some(1)), sel, ending),
                 KeyContext::unparsed(&rope, sel, ending),
             ] {
-                let Some(KeyPlan::Indent(tx)) = ctx.tab(false, "  ", 2, false) else {
+                let Some(KeyPlan::Indent { tx, .. }) = ctx.tab(false, "  ", 2, false) else {
                     panic!("missing indent {sel:?} {ending:?}")
                 };
                 let mut edited = rope.clone();
@@ -1710,7 +1710,7 @@ fn list_indent_stale_table_does_not_capture_prose_above_its_header() {
         ] {
             let ctx = KeyContext::new(bridge, sel, LineEnding::Lf);
             let plan = ctx.tab(false, "  ", 2, false);
-            let Some(KeyPlan::Indent(tx)) = plan else {
+            let Some(KeyPlan::Indent { tx, .. }) = plan else {
                 panic!("expected a prose indent, got {plan:?} at {sel:?}");
             };
             let mut result = rope.clone();
