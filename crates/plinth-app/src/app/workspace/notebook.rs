@@ -678,6 +678,20 @@ impl App {
         )
     }
 
+    // 单文件窗口只有侧栏里的新建按钮指定了目标目录，键盘新建仍保留为未命名草稿。
+    fn new_sidebar_note(&mut self) {
+        if self.window.standalone_doc
+            && let Some(dir) = self
+                .active_sidebar_path()
+                .and_then(Path::parent)
+                .or_else(|| self.sidebar_root())
+            && self.create_note_in_dir(dir.to_owned(), false)
+        {
+            return;
+        }
+        self.new_file();
+    }
+
     fn active_sidebar_path(&self) -> Option<&Path> {
         let path = self.editor.active()?.path.as_deref()?;
         self.sidebar_tree()?.folder_of(path)?;
@@ -901,7 +915,7 @@ impl App {
                     self.focus_global_search(false, None);
                 }
             }
-            SidebarTarget::NewNote => self.new_file(),
+            SidebarTarget::NewNote => self.new_sidebar_note(),
             SidebarTarget::FolderMenu => {
                 let menu = self.panels.sidebar.navigation.folder_menu;
                 self.open_notebook_workspaces((menu.x, menu.bottom() + 4.0));

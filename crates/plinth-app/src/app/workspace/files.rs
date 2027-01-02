@@ -1089,7 +1089,7 @@ impl App {
     /// 直接在 `dir` 中创建一篇空笔记（默认扩展名由 `files.defaultExtension` 决定）并在编辑区打开；
     /// `new_tab` 为 `true` 时保留已有标签页并新建标签页。
     pub(in crate::app) fn create_note_in_dir(&mut self, dir: PathBuf, new_tab: bool) -> bool {
-        let Some(root) = self.workspace_folder_of(&dir) else {
+        let Some(root) = self.sidebar_folder_of(&dir) else {
             return false;
         };
         let default_ext = self.default_file_extension().dot_ext();
@@ -1114,7 +1114,7 @@ impl App {
         });
         match created {
             Ok(path) => {
-                if let Some(ws) = &mut self.editor.workspace {
+                if let Some(ws) = self.sidebar_tree_mut() {
                     ws.created(&path);
                 }
                 self.picker_touched(vec![path.clone()]);

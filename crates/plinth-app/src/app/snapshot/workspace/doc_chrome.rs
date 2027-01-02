@@ -722,6 +722,67 @@ fn single_file_switch_retires_only_its_own_confirmed_backups() {
 }
 
 #[test]
+fn single_file_sidebar_footer_paints_its_click_targets() {
+    use crate::app::workspace::notebook::SidebarTarget;
+
+    let (mut app, _) = single_file_app("single-file-footer");
+    app.config.ui_animations = Some(false);
+    app.set_sidebar(true);
+    shoot(&mut app, "single-file-footer");
+    assert!(app.editor.root().is_none());
+    let nav = &app.panels.sidebar.navigation;
+    let renderer = app.frame.renderer.as_ref().unwrap();
+    let image = renderer.image().unwrap();
+    let scale = renderer.scale_factor();
+    for (button, target) in [
+        (nav.new_note, SidebarTarget::NewNote),
+        (nav.new_menu, SidebarTarget::NewMenu),
+        (nav.settings, SidebarTarget::Settings),
+    ] {
+        let center = (button.x + button.w / 2., button.y + button.h / 2.);
+        assert_eq!(app.notebook_sidebar_at(center.0, center.1), Some(target));
+        // 命中区域存在时，按钮内部也必须实际画出文字或图标。
+        let columns = (button.x * scale) as usize..(button.right() * scale) as usize;
+        let rows = (button.y * scale) as usize..(button.bottom() * scale) as usize;
+        let mut pixels = image
+            .pixels
+            .chunks_exact(image.width as usize)
+            .skip(rows.start)
+            .take(rows.len())
+            .flat_map(|row| &row[columns.clone()]);
+        let first = pixels.next().unwrap();
+        assert!(pixels.any(|p| p != first), "{target:?} is invisible");
+    }
+}
+
+#[test]
+fn single_file_sidebar_new_note_uses_the_active_directory_without_mounting_it() {
+    let (mut app, root) = single_file_app("single-file-new-note");
+    let sub = root.join("drafts");
+    std::fs::create_dir(&sub).unwrap();
+    let original = sub.join("untitled.md");
+    std::fs::write(&original, "original").unwrap();
+    app.open_path(&original);
+    app.config.ui_animations = Some(false);
+    app.set_sidebar(true);
+    paint(&mut app);
+    let button = app.panels.sidebar.navigation.new_note;
+    click(
+        &mut app,
+        (button.x + button.w / 2., button.y + button.h / 2.),
+    );
+    let created = sub.join("untitled-2.md");
+    assert_eq!(app.editor.active().unwrap().path.as_ref(), Some(&created));
+    assert!(created.is_file());
+    assert_eq!(std::fs::read_to_string(original).unwrap(), "original");
+    assert!(app.sidebar_tree().unwrap().row_of(&created).is_some());
+    assert!(app.editor.root().is_none());
+    assert!(app.state.notebook_workspaces.is_empty());
+    app.new_file();
+    assert!(app.editor.active().unwrap().path.is_none());
+}
+
+#[test]
 fn single_file_tree_follows_save_as_and_close_across_directories() {
     let (mut app, root) = single_file_app("single-file-move-tab");
     let other = plinth_config::files::canonicalize(sample_folder("single-file-other")).unwrap();
