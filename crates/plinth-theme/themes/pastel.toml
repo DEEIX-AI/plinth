@@ -1,5 +1,5 @@
 # Inspired by Typora 2 Pastel.
-schema_version = 1
+schema_version = 2
 id = "plinth.pastel"
 name = "Cloud"
 version = "1.0.0"
@@ -11,9 +11,7 @@ default_colorway_name_zh = "薰衣草"
 
 [layout]
 surface_inset = 8
-surface_radius = 8
 surface_gap = 8
-tree_radius = 10
 tree_selection_inset = 8
 tree_selection_shadow = true
 tree_row_height = 34
@@ -53,14 +51,12 @@ scale = 1.17
 color = "$ink.code"
 bg = "$ink.inline"
 border = "$ink.inline"
-radius = 4
 scale = 0.85
 
 [elements.code_block]
 line_height = 1.25
 style = "flat"
 bg = "$ink.block"
-radius = 12
 scale = 0.85
 
 [elements.blockquote]
@@ -78,7 +74,6 @@ header_bg = "$ink.surface"
 header_color = "$text"
 border = "$ink.line"
 line = "$ink.line"
-radius = 10
 scale = 1.0
 
 [elements.list]
@@ -348,3 +343,18 @@ surface = "#2d2529"
 line = "#3e3439"
 caret = "#e0a8bd"
 icon = "#8c7782"
+
+[components.editor]
+radius = 8
+
+[components.file_tree.selected]
+radius = 10
+
+[components.inline_code]
+radius = 4
+
+[components.code_block]
+radius = 12
+
+[components.table]
+radius = 10

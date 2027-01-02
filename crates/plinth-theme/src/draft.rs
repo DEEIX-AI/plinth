@@ -727,7 +727,6 @@ impl ThemeDraft {
     /// 当清单无效或含有工作室无法保留的版本、配色或节奏选项时返回 [`ManifestError`]。
     pub fn from_toml(source: &str, dark: bool) -> Result<Self, ManifestError> {
         let manifest = parse_manifest(source)?;
-        let schema_version = manifest.schema_version;
         let resolved = resolve_theme(manifest)?;
         if !resolved.options.is_empty()
             || resolved
@@ -762,7 +761,8 @@ impl ThemeDraft {
         if resolved.meta.scheme == Scheme::Auto {
             draft.alternate = Some(Box::new(read(!dark)?));
         }
-        if schema_version == 2 {
+        // 表单直接生成的清单可以原样写回。其他清单要保留表单没有表达的继承与引用。
+        if draft.write_fields(false) != source {
             draft.components = Some(components::ComponentSource::new(source, &draft)?.into());
         }
         Ok(draft)

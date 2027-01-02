@@ -454,7 +454,7 @@ impl ThemeStudioState {
             ThemeStudioField::PaletteGitConflict => format_color(p.git_conflict),
             ThemeStudioField::Chrome(i) => CHROME_KEYS
                 .get(i)
-                .and_then(|k| variant.chrome_color(k, &resolved.layout))
+                .and_then(|k| variant.chrome_color(k))
                 .map_or_else(String::new, format_color),
             ThemeStudioField::Syntax(i) => plinth_theme::SyntaxField::ALL
                 .get(i)
@@ -537,9 +537,7 @@ impl ThemeStudioState {
         let variant = resolved.variant(self.draft.dark)?;
         let p = &variant.palette;
         match field {
-            ThemeStudioField::Chrome(i) => {
-                variant.chrome_color(CHROME_KEYS.get(i)?, &resolved.layout)
-            }
+            ThemeStudioField::Chrome(i) => variant.chrome_color(CHROME_KEYS.get(i)?),
             ThemeStudioField::Syntax(i) => Some(
                 plinth_theme::SyntaxField::ALL
                     .get(i)?

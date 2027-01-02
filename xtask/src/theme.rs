@@ -9,6 +9,15 @@ use crate::commands::{CliError, ExitCode, Result};
 
 pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)> {
     match args {
+        ["migrate", input, output] => {
+            migrate(Path::new(input), Path::new(output))?;
+            let message = if json_output {
+                json_line(&json!({ "manifest": output }))?
+            } else {
+                format!("{output}\n")
+            };
+            Ok((message, ExitCode::Ok))
+        }
         ["check", dir] => {
             let (_, diagnostics) = load_dir(Path::new(dir));
             let exit = if diagnostics.passed() { ExitCode::Ok } else { ExitCode::Other };
@@ -26,9 +35,9 @@ pub(crate) fn run(args: &[&str], json_output: bool) -> Result<(String, ExitCode)
             Ok((output, ExitCode::Ok))
         }
         [] | ["--help" | "-h"] => Ok((
-            "cargo xtask theme check DIR [--json]\ncargo xtask theme init DIR --id ID --name NAME [--scheme light|dark|auto] [--schema-version 1|2] [--json]\ncargo xtask theme list [--json]\n".to_owned(), ExitCode::Ok,
+            "cargo xtask theme check DIR [--json]\ncargo xtask theme migrate INPUT.toml OUTPUT.toml [--json]\ncargo xtask theme init DIR --id ID --name NAME [--scheme light|dark|auto] [--json]\ncargo xtask theme list [--json]\n".to_owned(), ExitCode::Ok,
         )),
-        _ => Err(CliError::usage("expected theme check DIR, theme init DIR or theme list")),
+        _ => Err(CliError::usage("expected theme check, migrate, init or list")),
     }
 }
 
@@ -157,7 +166,6 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
     let mut id = None;
     let mut name = None;
     let mut scheme = None;
-    let mut schema_version = None;
     let mut options = options.iter();
     while let Some(&flag) = options.next() {
         let value = options
@@ -167,7 +175,6 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
             "--id" => &mut id,
             "--name" => &mut name,
             "--scheme" => &mut scheme,
-            "--schema-version" => &mut schema_version,
             _ => return Err(CliError::usage(format!("unknown option {flag}"))),
         };
         if target.replace(*value).is_some() {
@@ -183,11 +190,6 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
     if dir.file_name().and_then(|n| n.to_str()) != Some(id) {
         return Err(CliError::usage("the directory name must match --id"));
     }
-    let schema_version = match schema_version.unwrap_or("1") {
-        "1" => 1,
-        "2" => 2,
-        _ => return Err(CliError::usage("--schema-version must be 1 or 2")),
-    };
     let scheme = match scheme.unwrap_or("light") {
         "light" => Scheme::Light,
         "dark" => Scheme::Dark,
@@ -200,7 +202,7 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
         Scheme::Auto => "auto",
     };
     let mut source = format!(
-        "schema_version = {schema_version}\nid = \"{id}\"\nname = {}\nversion = \"1.0.0\"\ndescription = \"A Plinth theme\"\ncolor_scheme = \"{mode}\"\n",
+        "schema_version = 2\nid = \"{id}\"\nname = {}\nversion = \"1.0.0\"\ndescription = \"A Plinth theme\"\ncolor_scheme = \"{mode}\"\n",
         json!(name)
     );
     let light = "frame = \"#eeede8\"\ncard = \"#faf9f6\"\ntext = \"#252725\"\ntext_muted = \"#595d57\"\naccent = \"#27624b\"\n";
@@ -228,4 +230,82 @@ fn init(dir: &Path, options: &[&str]) -> Result<Value> {
         .and_then(|mut file| file.write_all(source.as_bytes()))
         .map_err(CliError::io)?;
     Ok(json!({ "id": id, "scheme": scheme, "manifest": manifest }))
+}
+
+// 一次性转换独立文件。旧字段只在开发工具中读取，应用只加载转换并校验后的清单。
+fn migrate(input: &Path, output: &Path) -> Result<()> {
+    use toml::{Table, Value};
+
+    fn field(key: &str, value: Value) -> Value {
+        Value::Table(Table::from_iter([(key.to_owned(), value)]))
+    }
+
+    let source = fs::read_to_string(input).map_err(CliError::io)?;
+    let mut theme = source
+        .parse::<Table>()
+        .map_err(|e| CliError::usage(e.to_string()))?;
+    if theme.get("schema_version").and_then(Value::as_integer) != Some(1)
+        || ["components", "shape", "border"]
+            .iter()
+            .any(|k| theme.contains_key(*k))
+    {
+        return Err(CliError::usage("expected an unmixed V1 theme"));
+    }
+    theme.insert("schema_version".into(), Value::Integer(2));
+    let mut components = Table::new();
+    if let Some(layout) = theme.get_mut("layout").and_then(Value::as_table_mut) {
+        if layout.get("compact_search").is_some_and(Value::is_bool) {
+            layout.remove("compact_search");
+        }
+        let border = layout.remove("surface_border_style");
+        for (field, component, property) in [
+            ("card_border_width", "editor", "border_width"),
+            ("sidebar_border_width", "sidebar", "border_width"),
+            ("surface_radius", "editor", "radius"),
+            ("sidebar_radius", "sidebar", "radius"),
+            ("control_radius", "control", "radius"),
+            ("popup_radius", "popup", "radius"),
+            ("tab_radius", "tab", "radius"),
+            ("selection_radius", "selection", "radius"),
+            ("scrollbar_radius", "scrollbar", "radius"),
+        ] {
+            if let Some(value) = layout.remove(field) {
+                let group = components
+                    .entry(component)
+                    .or_insert_with(|| Value::Table(Table::new()));
+                if let Value::Table(fields) = group {
+                    fields.insert(property.into(), value);
+                }
+            }
+        }
+        if let Some(radius) = layout.remove("tree_radius") {
+            components.insert(
+                "file_tree".into(),
+                field("selected", field("radius", radius)),
+            );
+        }
+        if let Some(style) = border {
+            theme.insert("border".into(), field("style", style));
+        }
+    }
+    for key in ["inline_code", "code_block", "table", "checkbox", "mark"] {
+        if let Some(radius) = theme
+            .get_mut("elements")
+            .and_then(|v| v.get_mut(key))
+            .and_then(Value::as_table_mut)
+            .and_then(|t| t.remove("radius"))
+        {
+            components.insert(key.into(), field("radius", radius));
+        }
+    }
+    if !components.is_empty() {
+        theme.insert("components".into(), Value::Table(components));
+    }
+    let converted = toml::to_string_pretty(&theme).map_err(|e| CliError::usage(e.to_string()))?;
+    plinth_theme::parse_manifest(&converted)
+        .and_then(plinth_theme::resolve_theme)
+        .map_err(|e| CliError::usage(e.to_string()))?;
+    fs::File::create_new(output)
+        .and_then(|mut file| file.write_all(converted.as_bytes()))
+        .map_err(CliError::io)
 }

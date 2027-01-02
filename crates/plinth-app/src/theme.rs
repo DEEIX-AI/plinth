@@ -181,7 +181,7 @@ impl Palette {
                     .min(button),
                 shadow: layout.selection_toolbar_shadow.unwrap_or(true),
             },
-            sidebar: variant.workspace_colors(layout, &base),
+            sidebar: variant.workspace_colors(&base),
             settings_sidebar: variant.settings_sidebar_style(layout, &base),
             sidebar_tabs: base.tab_colors(base.sidebar_bg.over(base.frame_bg)),
             shell_tabs: base.tab_colors(base.writing_shell_bg().over(base.frame_bg)),

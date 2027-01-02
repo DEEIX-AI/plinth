@@ -27,7 +27,7 @@
       "type": "string"
     },
     "layout": {
-      "description": "Window chrome geometry overrides matching theme-v1 [layout].",
+      "description": "Window chrome geometry overrides for [layout].",
       "type": "object"
     },
     "typography": {
@@ -35,11 +35,11 @@
       "type": "object"
     },
     "elements": {
-      "description": "Shared Markdown element style overrides matching theme-v1 [elements].",
+      "description": "Shared Markdown element style overrides for [elements].",
       "type": "object"
     },
     "syntax": {
-      "description": "Shared syntax token overrides matching theme-v1 [syntax].",
+      "description": "Shared syntax token overrides for [syntax].",
       "type": "object"
     },
     "light": {

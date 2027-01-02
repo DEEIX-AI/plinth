@@ -21,18 +21,11 @@ accent = "#23614F"
 
 #[test]
 fn five_colors_do_not_opt_into_geometry() {
-    let v1 = PAPER.replace("schema_version = 2", "schema_version = 1");
-    let baseline = resolve_theme(parse_manifest(&v1).unwrap()).unwrap();
     let paper = resolve_theme(parse_manifest(PAPER).unwrap()).unwrap();
-    assert_eq!(paper.layout, baseline.layout);
-    let v = paper.variant(false).unwrap();
-    let old = baseline.variant(false).unwrap();
-    assert_eq!(v.style, old.style);
-    assert_eq!(v.palette, old.palette);
-    // 即使没有布局覆盖，也只能以副本进入旧工作室。
-    assert_ne!(ThemeDraft::from_theme(&paper, false).id, paper.meta.id);
-    assert!(ThemeDraft::from_toml(&v1, false).is_ok());
-    // 源码导入不能把继承关系隐式展开成 V1。
+    assert_eq!(paper.layout, crate::ThemeLayout::default());
+    let copy = ThemeDraft::from_theme(&paper, false);
+    assert_ne!(copy.id, paper.meta.id);
+    assert!(copy.to_toml().starts_with("schema_version = 2"));
     let classic = format!("{PAPER}\n[shape]\nradius = 0");
     let draft = ThemeDraft::from_toml(&classic, false).unwrap();
     assert_eq!(draft.resolve().unwrap().0.layout.control_radius, Some(0));
@@ -73,7 +66,6 @@ fn standalone_and_bundled_themes_apply_the_same_radii_without_rewriting() {
     assert_eq!(l.tree_selection_inset, None);
     assert_eq!(l.tree_selection_shadow, None);
     let v = theme.variant(false).unwrap();
-    assert!(!v.legacy_tree_selection(&l));
     let s = v.style;
     assert_eq!(
         [
@@ -173,7 +165,7 @@ tree_selected_text = "#FFFFFF"
     );
     let theme = parse_manifest(&source).and_then(resolve_theme).unwrap();
     let v = theme.variant(false).unwrap();
-    let workspace = v.workspace_colors(&theme.layout, &v.palette);
+    let workspace = v.workspace_colors(&v.palette);
     let nav = v.settings_sidebar_style(&theme.layout, &v.palette);
     assert_eq!(nav.background, Rgba::hex(0xC0C0C0));
     assert_eq!(nav.radius, Some(8));
@@ -202,7 +194,7 @@ radius = 0
     assert_eq!(nav.selected.background, v.palette.accent);
     assert_eq!(nav.selected.foreground, crate::WHITE);
     assert_eq!(theme.layout, changed.layout);
-    assert_eq!(workspace, v.workspace_colors(&changed.layout, &v.palette));
+    assert_eq!(workspace, v.workspace_colors(&v.palette));
 
     // 只替换底板时，原本适用于纸面的深色文字也要在新底板上可读。
     let dark = format!(
@@ -222,24 +214,12 @@ radius = 0
 #[test]
 fn reject_ambiguous_or_invalid_paths_before_loading() {
     let old = PAPER.replace("schema_version = 2", "schema_version = 1");
-    let original = format!("{old}\n[layout]\ncontrol_radius = 1\ntree_radius = 0");
-    let v1 = parse_manifest(&original).and_then(resolve_theme).unwrap();
-    assert!(v1.variant(false).unwrap().legacy_tree_selection(&v1.layout));
-    assert_eq!(v1.layout.surface_radius, None);
-    let old_export = format!("{old}\n[layout]\ncompact_search = true");
-    assert!(ThemeDraft::from_toml(&old_export, false).is_ok());
+    assert!(parse_manifest(&old).is_err());
+    assert!(ThemeDraft::from_toml(&old, false).is_err());
     for (source, path) in [
         (
             format!("{PAPER}\n[layout]\ncompact_search = true"),
             "compact_search",
-        ),
-        (
-            format!("{old}\n[layout]\ncompact_search = 1"),
-            "compact_search",
-        ),
-        (
-            format!("{old}\n[components.settings.sidebar]\nradius = 0"),
-            "components",
         ),
         (
             format!("{PAPER}\n[components.settings.sidebar]\nradius = 21"),
@@ -249,8 +229,6 @@ fn reject_ambiguous_or_invalid_paths_before_loading() {
             format!("{PAPER}\n[components.settings.sidebar]\nhover_text = '$missing'"),
             "components.settings.sidebar.hover_text",
         ),
-        (format!("{old}\n[shape]\nradius = 0"), "shape"),
-        (format!("{old}\n[components.tab]\nradius = 0"), "components"),
         (
             PAPER.replace("schema_version = 2", "schema_version = 3"),
             "schema_version",
@@ -359,14 +337,6 @@ fn reject_mixed_border_fields_and_invalid_ui_sizes() {
             .and_then(resolve_theme)
             .unwrap_err();
         assert!(err.to_string().contains(path), "{err}");
-    }
-    let old = PAPER.replace("schema_version = 2", "schema_version = 1");
-    for section in ["[border]\nwidth = 1", "[typography.ui]\nsize = 14"] {
-        assert!(
-            parse_manifest(&format!("{old}\n{section}"))
-                .and_then(resolve_theme)
-                .is_err()
-        );
     }
     assert!(crate::parse_style_overlay("[typography.ui]\nsize = 14").is_err());
     assert!(
@@ -495,9 +465,12 @@ fn v2_schema_excludes_migrated_paths_and_lists_their_replacements() {
         "../../../../docs/schemas/theme-v2.schema.json"
     ))
     .unwrap();
-    let shared = &schema["$defs"]["shared"]["properties"];
     for &(field, path) in super::LAYOUT_PATHS {
-        assert_eq!(shared["layout"]["properties"][field], false);
+        assert!(
+            schema["properties"]["layout"]["properties"]
+                .get(field)
+                .is_none()
+        );
         let mut rule = &schema;
         for part in path.split('.') {
             rule = &rule["properties"][part];
@@ -505,9 +478,10 @@ fn v2_schema_excludes_migrated_paths_and_lists_their_replacements() {
         assert!(rule.is_object(), "{path}");
     }
     for &name in super::components::ELEMENT_RADII {
-        assert_eq!(
-            shared["elements"]["properties"][name]["properties"]["radius"],
-            false
+        assert!(
+            schema["$defs"]["elements"]["properties"][name]["properties"]
+                .get("radius")
+                .is_none()
         );
         assert_eq!(
             schema["properties"]["components"]["properties"][name]["properties"]["radius"]["type"],

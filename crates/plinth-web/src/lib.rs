@@ -287,7 +287,7 @@ impl PlinthWasm {
     ///
     /// # Errors
     ///
-    /// 当 TOML 不符合 `theme-v1` 规范时返回错误消息。
+    /// 当 TOML 不符合 `theme-v2` 规范时返回错误消息。
     pub fn apply_theme_toml(&mut self, toml: &str, dark: bool) -> Result<String, JsValue> {
         self.inner
             .apply_theme_toml(toml, dark)

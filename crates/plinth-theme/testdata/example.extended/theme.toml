@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id = "example.extended"
 name = "Extended M1 Fixture"
 version = "1.0.0"
@@ -48,7 +48,6 @@ margin_bottom = 1.0
 
 [elements.inline_code]
 scale = 0.88
-radius = 4.0
 border_width = 1.0
 padding_x = 0.35
 padding_y = 0.22
@@ -57,7 +56,6 @@ padding_y = 0.22
 style = "outline"
 scale = 0.88
 line_height = 1.5
-radius = 8.0
 border_width = 1.0
 letter_spacing = 0.01
 padding_x = 1.0
@@ -96,11 +94,9 @@ ordered_format = "zero_pad"
 
 [elements.checkbox]
 size = 0.9
-radius = 4.0
 done_strike = true
 
 [elements.mark]
-radius = 4.0
 padding_x = 0.2
 padding_y = 0.12
 
@@ -267,3 +263,15 @@ palette = ["#58a6ff", "#3fb950", "#f85149", "#d2a8ff", "#d29922", "#79c0ff"]
 color = "#e6edf3"
 bg = "#0d1117"
 border = "#30363d"
+
+[components.inline_code]
+radius = 4.0
+
+[components.code_block]
+radius = 8.0
+
+[components.checkbox]
+radius = 4.0
+
+[components.mark]
+radius = 4.0

@@ -1,7 +1,7 @@
 use super::*;
 
 const MINIMAL: &str = r##"
-schema_version = 1
+schema_version = 2
 id = "test.reading"
 name = "Reading"
 version = "1.2.0-rc.1"
@@ -73,7 +73,7 @@ fn sidebar_colors_are_independent_of_editor_insets_and_control_selections() {
 #[test]
 fn schema_element_contract_matches_resolver() {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../docs/schemas/theme-v1.schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../docs/schemas/theme-v2.schema.json")).unwrap();
     let sections = schema["$defs"]["elements"]["properties"]
         .as_object()
         .unwrap();
@@ -594,7 +594,7 @@ fn default_theme_inline_code_and_validation_pass() {
 #[test]
 fn wikilink_theme_fields_parse_roundtrip_and_validate() {
     let source = r##"
-schema_version = 1
+schema_version = 2
 id = "test.wikilink"
 name = "Wikilink"
 version = "1.0.0"
@@ -769,7 +769,7 @@ color = "#ddeeff"
 #[test]
 fn m3_chrome_layout_tokens_validate_overlay_and_round_trip() {
     let source = format!(
-        "{MINIMAL}\n[layout]\ncontrol_radius = 4\ntab_radius = 6\npopup_radius = 14\nselection_radius = 2\ndensity = 'spacious'\nstatus_height = 34\ncard_shadow = 'elevated'\ncard_border_width = 0.0\ntab_style = 'pill'\n"
+        "{MINIMAL}\n[components]\ncontrol.radius = 4\ntab.radius = 6\npopup.radius = 14\nselection.radius = 2\neditor.border_width = 0.0\n[layout]\ndensity = 'spacious'\nstatus_height = 34\ncard_shadow = 'elevated'\ntab_style = 'pill'\n"
     );
     let theme = parse_manifest(&source).and_then(resolve_theme).unwrap();
     assert_eq!(theme.layout.control_radius, Some(4));
@@ -796,7 +796,7 @@ fn m3_chrome_layout_tokens_validate_overlay_and_round_trip() {
 
     let bad_status = format!("{MINIMAL}\n[layout]\nstatus_height = 80\n");
     assert!(parse_manifest(&bad_status).and_then(resolve_theme).is_err());
-    let bad_border = format!("{MINIMAL}\n[layout]\ncard_border_width = 9.0\n");
+    let bad_border = format!("{MINIMAL}\n[components.editor]\nborder_width = 9.0\n");
     assert!(parse_manifest(&bad_border).and_then(resolve_theme).is_err());
 }
 
@@ -809,7 +809,7 @@ fn m3_backdrop_image_validates_paths_and_sizes() {
     std::fs::write(pkg.join("assets/bg.png"), b"tiny-png").unwrap();
 
     let toml_only_img = r##"
-schema_version = 1
+schema_version = 2
 id = "example.paper"
 name = "Paper"
 version = "1.0.0"
@@ -962,21 +962,23 @@ badge = 'none'\n"
 #[test]
 fn draft_roundtrip_preserves_extensibility_fields() {
     let source = r##"
-schema_version = 1
+schema_version = 2
 id = "acme.extensibility"
 name = "Extensibility"
 version = "1.0.0"
 color_scheme = "light"
 
+[border]
+style = "bevel_sunken"
+[components]
+sidebar.border_width = 2.0
+scrollbar.radius = 0
 [layout]
 window_frame = "classic"
 surface_insets = [8, 12, 12, 8]
-surface_border_style = "bevel_sunken"
 card_shadow = { x = 5, y = 5, blur = 0, color = "#000000" }
 sidebar_shadow = { x = 3, y = 4, blur = 2, color = "#112233" }
-sidebar_border_width = 2.0
 pane_divider_width = 3.0
-scrollbar_radius = 0
 scrollbar_width = 10
 outline_minimap = "hidden"
 surface_pattern = "scanlines"
@@ -1162,9 +1164,9 @@ fn style_overlay_schema_is_valid_json() {
 }
 
 #[test]
-fn builder_color_fields_cover_the_v1_schema() {
+fn builder_color_fields_cover_the_theme_schema() {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../docs/schemas/theme-v1.schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../docs/schemas/theme-v2.schema.json")).unwrap();
     for (section, keys) in [("chrome", &CHROME_KEYS[..]), ("syntax", &SYNTAX_KEYS[..])] {
         let fields = schema["$defs"][section]["properties"].as_object().unwrap();
         assert_eq!(keys.len(), fields.len(), "{section}");
@@ -1203,7 +1205,7 @@ fn every_builder_color_can_be_applied_and_reopened() {
             let v = theme.variant(false).unwrap();
             if section == "chrome" {
                 assert_eq!(reopened.chrome[*key], "$accent");
-                assert!(v.chrome_color(key, &theme.layout).is_some(), "{key}");
+                assert!(v.chrome_color(key).is_some(), "{key}");
                 assert!(v.has_chrome_override(key));
             } else {
                 assert_eq!(reopened.syntax[*key], "$accent");
@@ -1230,16 +1232,10 @@ fn tree_and_syntax_swatches_follow_the_active_variant_without_saving_defaults() 
     draft.syntax.remove("type");
     let (theme, _) = draft.resolve().unwrap();
     let light = theme.variant(false).unwrap();
-    let row = light
-        .workspace_colors(&theme.layout, &light.palette)
-        .row
-        .selected;
+    let row = light.workspace_colors(&light.palette).row.selected;
+    assert_eq!(light.chrome_color("tree_selected_bg"), Some(row.background));
     assert_eq!(
-        light.chrome_color("tree_selected_bg", &theme.layout),
-        Some(row.background)
-    );
-    assert_eq!(
-        light.chrome_color("tree_selected_text", &theme.layout),
+        light.chrome_color("tree_selected_text"),
         Some(row.foreground)
     );
     assert_eq!(
@@ -1259,10 +1255,7 @@ fn tree_and_syntax_swatches_follow_the_active_variant_without_saving_defaults() 
     let reopened = ThemeDraft::from_toml(&draft.to_toml(), false).unwrap();
     let (theme, _) = reopened.resolve().unwrap();
     let light = theme.variant(false).unwrap();
-    let row = light
-        .workspace_colors(&theme.layout, &light.palette)
-        .row
-        .selected;
+    let row = light.workspace_colors(&light.palette).row.selected;
     assert_eq!(row.background, Rgba::hex(0x102030));
     assert_eq!(row.foreground, Rgba::hex(0xffffff));
     assert_eq!(theme.dark.as_ref().unwrap(), &dark);
@@ -1312,15 +1305,18 @@ fn editing_a_palette_keeps_heading_inheritance() {
 }
 
 #[test]
-fn layout_state_matches_the_v1_schema_and_round_trips_all_declarations() {
+fn layout_state_matches_the_schema_and_round_trips_all_declarations() {
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../docs/schemas/theme-v1.schema.json")).unwrap();
+        serde_json::from_str(include_str!("../../../docs/schemas/theme-v2.schema.json")).unwrap();
     let fields = schema["properties"]["layout"]["properties"]
         .as_object()
         .unwrap();
     let mut values = serde_json::to_value(ThemeLayout::default()).unwrap();
     let layout = values.as_object_mut().unwrap();
-    assert_eq!(layout.len(), fields.len());
+    assert_eq!(
+        layout.len(),
+        fields.len() + crate::manifest::LAYOUT_PATHS.len()
+    );
     for (key, spec) in fields {
         assert_eq!(layout.get(key), Some(&serde_json::Value::Null), "{key}");
         *layout.get_mut(key).unwrap() = match spec["type"].as_str() {
@@ -1328,8 +1324,14 @@ fn layout_state_matches_the_v1_schema_and_round_trips_all_declarations() {
             Some("array") => serde_json::json!([0, 32, 1, 2]),
             Some("integer" | "number") => spec["minimum"].clone(),
             _ if spec["enum"].is_array() => spec["enum"][0].clone(),
-            _ if key == "surface_border_style" => serde_json::json!("bevel_raised"),
             _ => serde_json::json!({"x": -1, "y": 2, "color": "#22334488"}),
+        };
+    }
+    for &(field, path) in crate::manifest::LAYOUT_PATHS {
+        layout[field] = if path == "border.style" {
+            serde_json::json!("bevel_raised")
+        } else {
+            serde_json::json!(1)
         };
     }
     let mut draft = ThemeDraft::from_toml(MINIMAL, false).unwrap();

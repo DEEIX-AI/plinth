@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id = "plinth.newsprint"
 name = "Type"
 version = "1.0.0"
@@ -8,9 +8,7 @@ color_scheme = "auto"
 
 [layout]
 surface_inset = 0
-surface_radius = 0
 surface_gap = 0
-tree_radius = 0
 tree_selection_inset = 0
 tree_selection_shadow = false
 tree_row_height = 34
@@ -80,7 +78,6 @@ weight = 700
 color = "$text"
 
 [elements.inline_code]
-radius = 0
 bg = "$ink.inline"
 color = "$text"
 border = "$ink.edge"
@@ -90,7 +87,6 @@ scale = 0.875
 style = "flat"
 bg = "$ink.block"
 border = "$ink.edge"
-radius = 0
 scale = 0.875
 
 [elements.blockquote]
@@ -103,7 +99,6 @@ radius = 0
 
 [elements.table]
 style = "striped"
-radius = 0
 scale = 1
 header_bg = "$ink.header"
 header_color = "$text"
@@ -205,3 +200,18 @@ icon = "#6e685f"
 selected = "#ebe5da2e"
 hover = "#35312d"
 caret = "#dcd6cc"
+
+[components.editor]
+radius = 0
+
+[components.file_tree.selected]
+radius = 0
+
+[components.inline_code]
+radius = 0
+
+[components.code_block]
+radius = 0
+
+[components.table]
+radius = 0

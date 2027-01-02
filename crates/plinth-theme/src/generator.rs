@@ -538,7 +538,7 @@ impl ThemeRecipe {
         }
     }
 
-    /// 将配方渲染为严格符合 theme-v1 规范的 `theme.toml` 文本。
+    /// 将配方渲染为严格符合 theme-v2 规范的 `theme.toml` 文本。
     pub fn to_toml(&self, id: &str, name: &str) -> String {
         let mut draft = self.draft.clone();
         draft.id = id.to_owned();

@@ -564,21 +564,23 @@ fn chrome_tokens_and_backdrop_image_decode_and_paint() {
     std::fs::write(
         pkg.join("theme.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "example.m3"
 name = "M3 Test"
 version = "1.0.0"
 color_scheme = "light"
 
+[components]
+control.radius = 3
+tab.radius = 5
+popup.radius = 15
+selection.radius = 1
+editor.border_width = 0.0
+
 [layout]
-control_radius = 3
-tab_radius = 5
-popup_radius = 15
-selection_radius = 1
 density = "spacious"
 status_height = 36
 card_shadow = "elevated"
-card_border_width = 0.0
 tab_style = "pill"
 
 [palette]
@@ -627,7 +629,7 @@ image_fit = "tile"
 #[test]
 fn declarative_theme_option_groups_render_toggle_select_and_persist() {
     let source = r##"
-schema_version = 1
+schema_version = 2
 id = "example.m4"
 name = "M4 Options"
 version = "1.0.0"
@@ -726,7 +728,7 @@ fn remove_custom_theme_clears_matching_theme_options_only() {
     std::fs::write(
         theme_dir.join("theme.toml"),
         r##"
-schema_version = 1
+schema_version = 2
 id = "paper.removable"
 name = "Paper Removable"
 version = "1.0.0"

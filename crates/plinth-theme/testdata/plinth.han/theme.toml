@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id = "plinth.han"
 name = "Han"
 version = "1.0.0"
@@ -44,12 +44,8 @@ bar_color = "$accent"
 color = "$text_muted"
 indent = 24
 
-[elements.inline_code]
-radius = 4
-
 [elements.code_block]
 style = "flat"
-radius = 6
 
 [elements.table]
 style = "horizontal"
@@ -57,3 +53,9 @@ header_bg = "#efece3"
 
 [elements.link]
 underline = "hover"
+
+[components.inline_code]
+radius = 4
+
+[components.code_block]
+radius = 6

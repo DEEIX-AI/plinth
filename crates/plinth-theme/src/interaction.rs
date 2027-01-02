@@ -474,29 +474,10 @@ pub struct SettingsSidebarStyle {
 }
 
 impl crate::ThemeVariant {
-    /// 旧版仅指定圆角的清单使用通用选中颜色和原有选中条宽度。
-    pub fn legacy_tree_selection(&self, layout: &crate::ThemeLayout) -> bool {
-        // 早期 v1 清单只提供 tree_radius，沿用当时的选中条宽度、填色和渐变投影。
-        layout.tree_radius.is_some()
-            && self.declared_styles.is_none()
-            && layout.tree_selection_inset.is_none()
-            && layout.tree_selection_shadow.is_none()
-            && self.tree_selected_bg.is_none()
-    }
-
     /// 计算当前文件选中条的涂层，含用户强调色与半透明侧栏。
-    pub fn tree_selection_fill(
-        &self,
-        layout: &crate::ThemeLayout,
-        palette: &Palette,
-        sidebar: Rgba,
-        translucent: bool,
-    ) -> Rgba {
-        let legacy = self.legacy_tree_selection(layout);
+    pub fn tree_selection_fill(&self, palette: &Palette, sidebar: Rgba, translucent: bool) -> Rgba {
         self.tree_selected_bg.unwrap_or_else(|| {
-            if legacy {
-                palette.selected
-            } else if translucent {
+            if translucent {
                 (if palette.dark { WHITE } else { BLACK }).alpha(if palette.dark {
                     0.11
                 } else {
@@ -537,7 +518,7 @@ impl crate::ThemeVariant {
         let hover = local.hover_bg.or(palette.interaction.sidebar_hover);
         let selected = local
             .selected_bg
-            .unwrap_or_else(|| self.tree_selection_fill(layout, palette, surface, false));
+            .unwrap_or_else(|| self.tree_selection_fill(palette, surface, false));
         SettingsSidebarStyle {
             background: surface,
             text: ink(local.text.unwrap_or(palette.text)),
@@ -564,13 +545,9 @@ impl crate::ThemeVariant {
     }
 
     /// 根据工作区实际底色计算文件行、选中条和搜索入口。
-    pub fn workspace_colors(
-        &self,
-        layout: &crate::ThemeLayout,
-        palette: &Palette,
-    ) -> SidebarColors {
+    pub fn workspace_colors(&self, palette: &Palette) -> SidebarColors {
         let surface = self.sidebar_surface(palette, None);
-        let selected = self.tree_selection_fill(layout, palette, surface, false);
+        let selected = self.tree_selection_fill(palette, surface, false);
         palette.sidebar_colors(
             surface,
             selected,
@@ -679,7 +656,7 @@ mod tests {
                         p.writing_shell_bg()
                     }
                     .over(frame);
-                    let nav = v.workspace_colors(&theme.layout, p);
+                    let nav = v.workspace_colors(p);
                     check_items(nav.row, side);
                     check_control(nav.search, side);
                     for strip in [side, p.editor_surface()] {

@@ -1,4 +1,4 @@
-schema_version = 1
+schema_version = 2
 id = "plinth.github"
 name = "Compass"
 version = "1.0.0"
@@ -8,9 +8,7 @@ color_scheme = "auto"
 
 [layout]
 surface_inset = 0
-surface_radius = 0
 surface_gap = 0
-tree_radius = 0
 tree_selection_inset = 0
 tree_selection_shadow = false
 tree_row_height = 34
@@ -85,7 +83,6 @@ weight = 700
 color = "$text"
 
 [elements.inline_code]
-radius = 3
 bg = "$ink.inline"
 color = "$text"
 border = "$ink.edge"
@@ -95,7 +92,6 @@ scale = 0.875
 style = "outline"
 bg = "$ink.block"
 border = "$ink.edge"
-radius = 3
 scale = 0.9
 
 [elements.blockquote]
@@ -108,7 +104,6 @@ radius = 0
 
 [elements.table]
 style = "grid_striped"
-radius = 0
 scale = 1
 header_bg = "$ink.header"
 header_color = "$text"
@@ -209,3 +204,18 @@ icon = "#6e7681"
 selected = "#4493f824"
 hover = "#1f242c"
 caret = "#f0f6fc"
+
+[components.editor]
+radius = 0
+
+[components.file_tree.selected]
+radius = 0
+
+[components.inline_code]
+radius = 3
+
+[components.code_block]
+radius = 3
+
+[components.table]
+radius = 0
