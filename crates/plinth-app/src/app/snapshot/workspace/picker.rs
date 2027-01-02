@@ -604,6 +604,40 @@ fn search_dialog_list_height_aligns_to_whole_rows_and_isolates_workspace_scope()
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn search_bar_buttons_follow_the_current_query_mode() {
+    use crate::app::PickerPart;
+
+    let dir = search_folder("search-bar-modes");
+    let mut app = ranked_garden(&dir);
+    for (index, (field, query, visible)) in [
+        (SearchField::All, "note", true),
+        (SearchField::All, ">", false),
+        (SearchField::All, "@", false),
+        (SearchField::All, "#", false),
+        (SearchField::All, "note", true),
+        (SearchField::Body, ">quote", true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        app.overlays.picker.search_field = field;
+        app.overlays.picker.input.set_text(query);
+        app.picker_refresh();
+        shoot(&mut app, &format!("search-bar-{index}"));
+
+        assert_eq!(app.overlays.picker.input.text(), query);
+        for button in [PickerPart::ToggleFilterBar, PickerPart::ToggleQuickPreview] {
+            assert_eq!(
+                app.hits.picker_parts.rect_of(&button).is_some(),
+                visible,
+                "{query:?} {button:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 fn ranked_garden(root: &Path) -> App {
     let mut app = app_with(root, false);
     app.panels.sidebar.legacy_chrome = false;

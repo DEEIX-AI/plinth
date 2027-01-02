@@ -419,18 +419,35 @@ pub(super) fn draw_bar_field_styled(
     focused: bool,
     style: BarFieldStyle<'_>,
 ) -> Option<Rect> {
-    let focused = focused && app.window_active();
+    draw_bar_field_content(
+        frame,
+        area,
+        field,
+        placeholder,
+        style,
+        (focused && app.window_active()).then_some(&app.ime),
+        app.blink.visible,
+    )
+}
+
+/// 只借用聚焦输入框所需的组字状态，让面板原地绘制输入框，避免临时清空决定列表模式的查询。
+pub(super) fn draw_bar_field_content(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    field: &mut TextField,
+    placeholder: &str,
+    style: BarFieldStyle<'_>,
+    focused_ime: Option<&crate::app::input::ImeState>,
+    blink_visible: bool,
+) -> Option<Rect> {
+    let focused = focused_ime.is_some();
     let BarFieldStyle {
         palette: p,
         font,
         size,
         baseline,
     } = style;
-    let preedit = if focused {
-        app.ime.field_preedit.as_str()
-    } else {
-        ""
-    };
+    let preedit = focused_ime.map_or("", |ime| ime.field_preedit.as_str());
     // 遮盖输入框把每个字素绘制为一个圆点，输入法组字中的文本同样遮盖。
     let masked = field.is_masked();
     let count = |text: &str| text.graphemes(true).count();
@@ -522,7 +539,7 @@ pub(super) fn draw_bar_field_styled(
         frame.text(font, size, area.x, baseline, placeholder, p.text_dim, area);
 
         // 没有文本时，光标绘制在占位文本左侧，不覆盖占位文本的第一个字符。
-        if focused && app.blink.visible {
+        if focused && blink_visible {
             draw_caret(frame, area.x - 3.0);
         }
 
@@ -556,7 +573,9 @@ pub(super) fn draw_bar_field_styled(
     };
 
     let mut caret_at = x;
-    if !preedit.is_empty() {
+    if let Some(ime) = focused_ime
+        && !preedit.is_empty()
+    {
         let start = x;
         x = if masked {
             draw_mask(frame, x, area, count(preedit), p.text)
@@ -570,7 +589,7 @@ pub(super) fn draw_bar_field_styled(
             1.0,
         );
         frame.rect_clipped(underline, p.accent, 0.0, area);
-        let prefix = app.ime.prefix(preedit);
+        let prefix = ime.prefix(preedit);
         caret_at = start
             + if masked {
                 count(prefix) as f32 * MASK_W
@@ -586,7 +605,7 @@ pub(super) fn draw_bar_field_styled(
     }
 
     // 有选区且不在组字时不显示光标，选区本身已指示位置。
-    if focused && app.blink.visible && (from == to || !preedit.is_empty()) {
+    if focused && blink_visible && (from == to || !preedit.is_empty()) {
         draw_caret(frame, caret_at);
     }
 
