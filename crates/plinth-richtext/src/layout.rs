@@ -16,6 +16,7 @@ use crate::decorations::DecorationId;
 use crate::mapping::LayoutLiveKey;
 
 mod access;
+mod anchors;
 mod blanks;
 mod build;
 mod incremental;
@@ -25,6 +26,7 @@ mod types;
 mod visible;
 mod widgets;
 
+pub use anchors::{ResolvedAnchor, resolve_markdown_anchor};
 use blanks::BlankGaps;
 pub(crate) use blanks::blank_separator_at;
 pub use build::{Building, LayoutBudget};

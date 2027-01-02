@@ -946,3 +946,94 @@ fn polish_anchor_edit_does_not_flash_and_direct_open_expires() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn details_anchor_navigation_expands_only_required_ancestors_without_editing_file() {
+    let source = concat!(
+        "[Deep](#deep-heading) ",
+        "[FaqId](#faq) ",
+        "[SumId](#faq-title) ",
+        "[InnerId](#deep-span) ",
+        "[UniqueSum](#release-notes) ",
+        "[DupSum](#details)\n\n",
+        "<details>\n<summary>Sibling</summary>\n\n### Sibling Inside\n\n</details>\n\n",
+        "<details id=\"faq\">\n<summary id=\"faq-title\">FAQ</summary>\n\n",
+        "<details>\n<summary>Nested</summary>\n\n",
+        "### Deep Heading\n\n<a id=\"deep-span\"></a>Body.\n\n",
+        "</details>\n\n</details>\n\n",
+        "<details>\n<summary>Release Notes</summary>\n\nNotes.\n\n</details>\n\n",
+        "<details>\n<summary>Details</summary>\n\nOne.\n\n</details>\n\n",
+        "<details>\n<summary>Details</summary>\n\nTwo.\n\n</details>\n",
+    );
+    let (mut app, dir) = live_doc("details-anchor-nav", source);
+    settle(&mut app);
+
+    // Check broken-link diagnostics: explicit IDs, nested headings, and unique summary are valid;
+    // duplicate summary text without explicit ID stays broken.
+    let parsed = app.preview.markdown.session.parsed.clone().unwrap();
+    assert!(plinth_richtext::resolve_markdown_anchor(&parsed, "deep-heading").is_some());
+    assert!(plinth_richtext::resolve_markdown_anchor(&parsed, "faq").is_some());
+    assert!(plinth_richtext::resolve_markdown_anchor(&parsed, "faq-title").is_some());
+    assert!(plinth_richtext::resolve_markdown_anchor(&parsed, "deep-span").is_some());
+    assert!(plinth_richtext::resolve_markdown_anchor(&parsed, "release-notes").is_some());
+    assert!(plinth_richtext::resolve_markdown_anchor(&parsed, "details").is_none());
+
+    // Initially neither nested heading nor sibling heading is laid out.
+    assert!(app.preview.markdown.anchor_box("deep-heading").is_none());
+    assert!(app.preview.markdown.anchor_box("sibling-inside").is_none());
+
+    // Duplicate summary jump flashes not-found and expands nothing.
+    app.jump_to_anchor("details");
+    assert!(app.preview.markdown.toggled.is_empty());
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(plinth_i18n::t!("preview-markdown-heading-not-found"))
+    );
+
+    // Jumping to a heading inside doubly nested <details> expands only its 2 ancestors.
+    app.jump_to_anchor("deep-heading");
+    settle(&mut app);
+    assert_eq!(app.preview.markdown.toggled.len(), 2);
+    assert!(app.preview.markdown.anchor_box("deep-heading").is_some());
+    assert!(
+        app.preview.markdown.anchor_box("sibling-inside").is_none(),
+        "unrelated sibling <details> must remain collapsed"
+    );
+    let shown = app.preview.markdown.full_text().unwrap();
+    assert!(shown.contains("Deep Heading"), "{shown:?}");
+    assert!(!shown.contains("Sibling Inside"), "{shown:?}");
+    // Source text and dirty flag must remain completely unchanged.
+    assert_eq!(doc_text(&app), source);
+    assert!(!app.editor.active().unwrap().is_dirty());
+
+    // Unique <summary> text fallback resolves and jumps cleanly.
+    assert!(app.preview.markdown.anchor_box("release-notes").is_some());
+    app.jump_to_anchor("release-notes");
+    settle(&mut app);
+    assert!(app.preview.markdown.pending_anchor.is_none());
+    assert_eq!(doc_text(&app), source);
+
+    // Explicit <details id>, <summary id>, and inner <a id> all resolve.
+    assert!(app.preview.markdown.anchor_box("faq").is_some());
+    assert!(app.preview.markdown.anchor_box("faq-title").is_some());
+    assert!(app.preview.markdown.anchor_box("deep-span").is_some());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn details_explicit_id_and_heading_win_over_summary_fallback() {
+    let source = concat!(
+        "<details id=\"faq\">\n<summary>Overview</summary>\n\nBody.\n\n</details>\n\n",
+        "## Overview\n\nHeading wins.\n",
+    );
+    let parsed = plinth_preview::markdown::parse(source);
+    let hit = plinth_richtext::resolve_markdown_anchor(&parsed, "overview").unwrap();
+    assert_eq!(
+        hit.anchor_key, "overview",
+        "heading should take priority over <summary> text fallback"
+    );
+    let explicit = plinth_richtext::resolve_markdown_anchor(&parsed, "faq").unwrap();
+    assert_eq!(explicit.anchor_key, "faq");
+    assert_eq!(explicit.top_block, 0);
+}

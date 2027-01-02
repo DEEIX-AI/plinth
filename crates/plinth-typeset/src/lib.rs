@@ -2321,9 +2321,17 @@ pub fn themed_margins(
     }
 }
 
-/// 返回折叠块的内容哈希（见 [`Cx::toggle_id`]）。
-fn details_id(block: &Block) -> u64 {
+/// `<summary>` 文本回退锚点的内部前缀，避免与显式 `id` 或标题锚点冲突。
+pub const SUMMARY_ANCHOR_PREFIX: &str = "\0summary:";
+
+/// 计算折叠块的内容哈希（供排版与锚点自动展开共用）。
+pub fn details_id(block: &Block) -> u64 {
     memo::key(|h| block.hash(h))
+}
+
+/// 根据内容哈希、顶层块重复序号与块内出现次序计算统一的开合标识。
+pub fn toggle_id_for(base: u64, repeat: u32, n: u32) -> u64 {
+    memo::key(|h| (base, repeat, n).hash(h))
 }
 
 /// 判断 Mermaid 源码是否能被解析并绘制为受支持的图表。

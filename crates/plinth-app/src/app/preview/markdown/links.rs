@@ -120,11 +120,14 @@ impl App {
     }
 
     fn check_anchor_broken(&self, anchor: &str) -> Option<Broken> {
-        // 收起的一节中的块没有排版，同时按解析结果中的标题查找。
+        // 收起的一节或 `<details>` 中的块没有排版，同时按解析结果查找。
         let key = percent_decode(anchor).to_lowercase();
         let parsed = self.preview.markdown.session.parsed.as_ref();
+        let resolved =
+            parsed.is_some_and(|p| plinth_richtext::resolve_markdown_anchor(p, &key).is_some());
         let titled = parsed.is_some_and(|p| p.heading_keys().contains(&Some(key)));
-        (self.preview.markdown.anchor_box(anchor).is_none() && !titled).then_some(Broken::Heading)
+        (self.preview.markdown.anchor_box(anchor).is_none() && !titled && !resolved)
+            .then_some(Broken::Heading)
     }
 
     /// 返回预览上 `(x, y)` 处的链接序号（`hits.markdown_links` 中的下标）。

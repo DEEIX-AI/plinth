@@ -62,8 +62,8 @@ pub use input_rules::{
 pub use layout::{
     BASE_RATIO, Before, Fading, Key, LAYOUT_BUDGET, Laid, LaidWidget, Later, LayoutInput, Leaving,
     MAX_WIDTH, Memo, Moves, NARROW_WIDTH, NEAR_BLOCKS, Near, PAD, PAD_NARROW, PAD_X, PAD_X_MEDIUM,
-    PAD_X_NARROW, Point, SHED_BLOCKS, WIDE_WIDTH, WIDGET_GAP, horizontal_pad, interpolate,
-    line_box,
+    PAD_X_NARROW, Point, ResolvedAnchor, SHED_BLOCKS, WIDE_WIDTH, WIDGET_GAP, horizontal_pad,
+    interpolate, line_box, resolve_markdown_anchor,
 };
 pub use mapping::{
     Assoc, ByteChangeMap, ChangeMap, ChangeSeq, CharChangeMap, Fenced, LayoutLiveKey, LiveLeaf,

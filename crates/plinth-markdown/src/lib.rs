@@ -218,8 +218,8 @@ enum Container {
     /// 列表的一项：原文起点、勾选状态、勾选框在原文中的位置（见 [`Item::task_source`]）和内容。
     Item(usize, Option<(bool, usize)>, Vec<Block>),
     Footnote(String, Vec<Block>),
-    /// `<details>`：有没有 `open`、标题、里面的块。
-    Details(bool, Option<Inline>, Vec<Block>),
+    /// `<details>`：有没有 `open`、标签上的 `id`、标题、里面的块。
+    Details(bool, Vec<String>, Option<Inline>, Vec<Block>),
     /// 各列对齐、已经结束的行、正在填的一行、第一行是不是表头。
     Table(Vec<Align>, Vec<Vec<Inline>>, Vec<Inline>, bool),
 }
@@ -789,7 +789,7 @@ impl Builder<'_> {
                 Container::Quote(_, blocks)
                 | Container::Item(_, _, blocks)
                 | Container::Footnote(_, blocks)
-                | Container::Details(_, _, blocks) => {
+                | Container::Details(_, _, _, blocks) => {
                     blocks.push(block);
                     return;
                 }
@@ -821,8 +821,11 @@ impl Builder<'_> {
         if leaf != Leaf::Cell && inline.align == Align::None {
             inline.align = self.aligns.last().copied().unwrap_or_default();
         }
-        // 段落、标题收下之前没有落下的锚点；其余位置的锚点留给下一个段落或标题。
-        if matches!(leaf, Leaf::Paragraph | Leaf::Loose | Leaf::Heading(_)) {
+        // 段落、标题和 `<summary>` 收下之前没有落下的锚点；其余位置的锚点留给下一个段落或标题。
+        if matches!(
+            leaf,
+            Leaf::Paragraph | Leaf::Loose | Leaf::Heading(_) | Leaf::Summary
+        ) {
             let waiting = std::mem::take(&mut self.ids);
             inline.ids.splice(0..0, waiting);
         } else {
@@ -875,7 +878,7 @@ impl Builder<'_> {
                 }
             },
             Leaf::Summary => match self.stack.last_mut() {
-                Some(Container::Details(_, summary, _)) => *summary = Some(inline),
+                Some(Container::Details(_, _, summary, _)) => *summary = Some(inline),
                 _ => self.push_block(Block::Paragraph(inline)),
             },
             Leaf::Cell => {
