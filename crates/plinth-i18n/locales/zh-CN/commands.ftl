@@ -247,6 +247,9 @@ cmd-toggle-read-only-all = 切换只读模式
 cmd-toggle-read-only = 切换当前文件的只读状态
 cmd-toggle-preview = 切换预览
 cmd-markdown-source-mode = 切换源码模式
+cmd-markdown-live-preview = 即时预览
+cmd-markdown-source-view = 源码模式
+cmd-markdown-split-preview = 分栏预览
 
 ## 执行命令时的提示
 

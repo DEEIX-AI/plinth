@@ -269,6 +269,9 @@ pub(crate) fn action_title(action: Action) -> &'static str {
         AlwaysOnTop => t!("menu-always-on-top"),
         ToggleReadOnlyAll => t!("menu-read-only"),
         MarkdownSourceMode => t!("menu-source-mode"),
+        MarkdownLivePreview => t!("menu-live-preview"),
+        MarkdownSourceView => t!("menu-source-mode"),
+        MarkdownSplitPreview => t!("menu-split-preview"),
         ToggleHideMarkdownSyntax => t!("menu-hide-markdown-syntax"),
         ToggleSmartQuotes => t!("menu-smart-quotes"),
         ToggleSmartDashes => t!("menu-smart-dashes"),
@@ -654,7 +657,15 @@ pub(crate) fn view_entries(include_window_items: bool) -> Vec<DesktopEntry> {
             ],
         ),
         Divider,
-        MarkdownSourceMode.into(),
+        Submenu(
+            || t!("menu-edit-mode-group"),
+            Some(MenuAnchorIcon::Code),
+            vec![
+                MarkdownLivePreview.into(),
+                MarkdownSourceView.into(),
+                MarkdownSplitPreview.into(),
+            ],
+        ),
         ToggleHideMarkdownSyntax.into(),
         ToggleReadOnlyAll.into(),
         Submenu(

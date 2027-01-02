@@ -77,6 +77,9 @@ impl App {
                         && self.markdown_link_at_caret().is_some()
                 }
                 ToggleHideMarkdownSyntax => self.focus == Focus::Editor && self.markdown_live(),
+                MarkdownSplitPreview => {
+                    self.markdown_edit_mode_available() && self.markdown_split_fits()
+                }
                 action if action.markdown_only() => {
                     self.focus == Focus::Editor && self.markdown_writing()
                 }
@@ -228,7 +231,10 @@ impl App {
             ToggleDiffLayout => self.config.diff_inline.unwrap_or(false),
             ToggleReadOnly => doc.is_some_and(|doc| doc.is_locked()),
             ToggleReadOnlyAll => self.editor.all_locked(),
-            MarkdownSourceMode => doc.is_some_and(|doc| doc.preview_mode() == PreviewMode::Source),
+            MarkdownSourceMode => self.effective_markdown_mode() == Some(PreviewMode::Source),
+            MarkdownLivePreview => self.effective_markdown_mode() == Some(PreviewMode::Preview),
+            MarkdownSourceView => self.effective_markdown_mode() == Some(PreviewMode::Source),
+            MarkdownSplitPreview => self.effective_markdown_mode() == Some(PreviewMode::Split),
             ToggleHideMarkdownSyntax => self.markdown_hide_syntax(),
             MarkdownFocusMode => self.config.markdown_focus_mode().is_on(),
             MarkdownFocusParagraph => {

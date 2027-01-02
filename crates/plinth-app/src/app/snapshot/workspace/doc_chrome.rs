@@ -1831,6 +1831,169 @@ fn macos_doc_more_prepare_menu_embeds_segmented_text_width_and_keeps_command_tag
     assert!(!seen_tags.is_empty());
     assert_eq!(
         MenuEntry::command_at(&entries, 1),
-        Some(MenuCommand::DesktopAction(Action::MarkdownSourceMode))
+        Some(MenuCommand::DesktopAction(Action::MarkdownLivePreview))
     );
+    assert_eq!(
+        MenuEntry::command_at(&entries, 2),
+        Some(MenuCommand::DesktopAction(Action::MarkdownSourceView))
+    );
+    assert_eq!(
+        MenuEntry::command_at(&entries, 3),
+        Some(MenuCommand::DesktopAction(Action::MarkdownSplitPreview))
+    );
+}
+
+#[test]
+fn markdown_edit_mode_submenu_and_split_preview_preserve_state_and_narrow_fallback() {
+    use crate::app::input::context_menu::{MenuCommand, MenuEntry};
+    use crate::app::lifecycle::relayout::SPLIT_MIN;
+    use plinth_core::Selection;
+    use plinth_editor::{Command, PreviewMode};
+
+    let dir = sample_folder("md-split-menu");
+    let path = dir.join("note.md");
+    let mut body = String::from("# Title\n\n");
+    for i in 0..80 {
+        body.push_str(&format!("Paragraph {i} with editable content.\n\n"));
+    }
+    std::fs::write(&path, &body).unwrap();
+
+    let mut app = app_with(&path, false);
+    app.config.auto_save = Some(plinth_config::AutoSave::Off);
+    app.set_preview_mode(PreviewMode::Preview);
+    settle_markdown(&mut app, 8);
+
+    // Doc ··· menu and View menu both offer the Edit Mode submenu with the 3 modes.
+    let more = app.doc_more_menu_entries();
+    assert!(more.iter().any(|entry| matches!(
+        entry,
+        MenuEntry::Submenu(title, _, children)
+            if title == plinth_i18n::t!("menu-edit-mode-group")
+                && children.iter().any(|c| matches!(c, MenuEntry::Item(MenuCommand::DesktopAction(Action::MarkdownLivePreview), true)))
+                && children.iter().any(|c| matches!(c, MenuEntry::Item(MenuCommand::DesktopAction(Action::MarkdownSourceView), true)))
+                && children.iter().any(|c| matches!(c, MenuEntry::Item(MenuCommand::DesktopAction(Action::MarkdownSplitPreview), true)))
+    )));
+    let view = crate::app::desktop_menu::spec::view_entries(false);
+    assert!(view.iter().any(|entry| matches!(
+        entry,
+        crate::app::desktop_menu::spec::DesktopEntry::Submenu(title, _, children)
+            if title() == plinth_i18n::t!("menu-edit-mode-group")
+                && children.len() == 3
+    )));
+    assert!(app.desktop_menu_state(Action::MarkdownLivePreview).checked);
+    assert!(!app.desktop_menu_state(Action::MarkdownSourceView).checked);
+    assert!(!app.desktop_menu_state(Action::MarkdownSplitPreview).checked);
+    assert!(!app.preview_switch_available());
+
+    // Edit in the middle of the document while in live preview.
+    let mid = body.find("Paragraph 40").unwrap();
+    let mid_char = app
+        .editor
+        .active()
+        .unwrap()
+        .text()
+        .rope()
+        .unwrap()
+        .byte_to_char(mid);
+    app.editor.active_mut().unwrap().selection = Selection::point(mid_char);
+    app.run(Command::Insert("UPDATED ".into()));
+    let after_insert = doc_text(&app);
+    let sel_after_insert = app.editor.active().unwrap().selection;
+    assert!(app.editor.active().unwrap().is_dirty());
+
+    // Enter Split Preview via command action.
+    assert!(app.run_action(Action::MarkdownSplitPreview));
+    settle_markdown(&mut app, 8);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Split
+    );
+    assert!(app.layout.split.w > 0.0);
+    assert_eq!(app.focus, crate::app::Focus::Editor);
+    assert!(app.desktop_menu_state(Action::MarkdownSplitPreview).checked);
+    assert!(app.desktop_menu_state(Action::MarkdownSplitPreview).enabled);
+    assert!(!app.desktop_menu_state(Action::MarkdownLivePreview).checked);
+    assert!(!app.desktop_menu_state(Action::MarkdownSourceView).checked);
+    assert!(app.editor.active().unwrap().is_dirty());
+    assert_eq!(app.editor.active().unwrap().selection, sel_after_insert);
+    assert_eq!(doc_text(&app), after_insert);
+    assert!(app.preview.markdown.area.w > 0.0);
+    assert_eq!(app.preview.markdown.area, app.layout.split);
+
+    // Editing in Split source updates the same document and preserves undo.
+    app.run(Command::Insert("SPLIT ".into()));
+    assert!(doc_text(&app).contains("UPDATED SPLIT Paragraph 40"));
+    settle_markdown(&mut app, 8);
+    assert!(
+        app.preview
+            .markdown
+            .session
+            .layout
+            .as_ref()
+            .unwrap()
+            .full_text()
+            .contains("UPDATED SPLIT Paragraph 40")
+    );
+    let scroll_in_split = app.editor.active().unwrap().scroll_line;
+
+    // Return to Live Preview; edits, selection, undo history, and focus survive.
+    assert!(app.run_action(Action::MarkdownLivePreview));
+    settle_markdown(&mut app, 8);
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Preview
+    );
+    assert_eq!(app.focus, crate::app::Focus::Editor);
+    assert!(app.desktop_menu_state(Action::MarkdownLivePreview).checked);
+    assert!(doc_text(&app).contains("UPDATED SPLIT Paragraph 40"));
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), after_insert);
+    app.run(Command::Undo);
+    assert_eq!(doc_text(&app), body);
+    assert!(scroll_in_split >= 0.0);
+
+    let resize = |app: &mut App, width: f32, height: f32| {
+        app.frame
+            .renderer
+            .as_mut()
+            .unwrap()
+            .resize_offscreen(width, height, 1.0);
+        app.relayout();
+    };
+
+    // Narrow window: shrinking an active Split pane falls back to Source in effective mode and menu.
+    assert!(app.run_action(Action::MarkdownSplitPreview));
+    settle_markdown(&mut app, 8);
+    assert!(app.desktop_menu_state(Action::MarkdownSplitPreview).checked);
+    let narrow_w = (SPLIT_MIN * 2.0 - 40.0).max(320.0);
+    resize(&mut app, narrow_w, 720.0);
+    assert_eq!(app.layout.split.w, 0.0);
+    assert!(!app.markdown_split_fits());
+    assert_eq!(app.effective_markdown_mode(), Some(PreviewMode::Source));
+    assert!(!app.desktop_menu_state(Action::MarkdownSplitPreview).checked);
+    assert!(!app.desktop_menu_state(Action::MarkdownSplitPreview).enabled);
+    assert!(app.desktop_menu_state(Action::MarkdownSourceView).checked);
+
+    // Widening restores Split seamlessly.
+    resize(&mut app, 1280.0, 800.0);
+    assert!(app.layout.split.w > 0.0);
+    assert!(app.markdown_split_fits());
+    assert_eq!(app.effective_markdown_mode(), Some(PreviewMode::Split));
+    assert!(app.desktop_menu_state(Action::MarkdownSplitPreview).checked);
+    assert!(app.desktop_menu_state(Action::MarkdownSplitPreview).enabled);
+
+    // Explicitly invoking MarkdownSplitPreview in a narrow window does not fake Split mode.
+    assert!(app.run_action(Action::MarkdownLivePreview));
+    resize(&mut app, narrow_w, 720.0);
+    assert!(app.run_action(Action::MarkdownSplitPreview));
+    assert_eq!(
+        app.editor.active().unwrap().preview_mode(),
+        PreviewMode::Preview
+    );
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some(plinth_i18n::t!("preview-split-too-narrow"))
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

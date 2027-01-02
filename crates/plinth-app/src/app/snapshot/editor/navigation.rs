@@ -67,9 +67,10 @@ fn command_palette_runs_commands_and_remembers_them() {
     let installable = |a: &&crate::keymap::Action| {
         use crate::keymap::Action::{
             CheckSpellingNow, ExportLastSettings, FormatCjkSpacing, InstallShellCommand,
-            MarkdownFocusParagraph, MarkdownFocusSentence, MarkdownSourceMode, MoveTabToWindow,
-            MoveToSplitDown, MoveToSplitRight, NewNoteFromSelection, NextPane, PreviousPane,
-            TogglePreview, UninstallShellCommand, Unsplit,
+            MarkdownFocusParagraph, MarkdownFocusSentence, MarkdownLivePreview, MarkdownSourceMode,
+            MarkdownSourceView, MarkdownSplitPreview, MoveTabToWindow, MoveToSplitDown,
+            MoveToSplitRight, NewNoteFromSelection, NextPane, PreviousPane, TogglePreview,
+            UninstallShellCommand, Unsplit,
         };
         // Python 没有预览切换、Markdown 写作扩展命令；窗格与选区/导出命令也只在有对应对象时列出。
         !a.markdown_only()
@@ -81,7 +82,10 @@ fn command_palette_runs_commands_and_remembers_them() {
                     | InstallShellCommand
                     | MarkdownFocusParagraph
                     | MarkdownFocusSentence
+                    | MarkdownLivePreview
                     | MarkdownSourceMode
+                    | MarkdownSourceView
+                    | MarkdownSplitPreview
                     | MoveTabToWindow
                     | MoveToSplitDown
                     | MoveToSplitRight

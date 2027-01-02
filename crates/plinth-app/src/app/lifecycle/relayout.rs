@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// 分栏预览时每一半的最小宽度（逻辑像素，经验值）。
+pub(crate) const SPLIT_MIN: f32 = 240.0;
+
 /// 第一次改变宽度立即重排，短时间内的后续变化沿用该宽度，直到窗口停止变化。
 pub(in crate::app) struct ResizeWrap {
     doc: plinth_editor::DocumentId,
@@ -828,8 +831,6 @@ impl App {
     }
 
     fn place_split(&mut self) {
-        // 分栏时每一半的最小宽度（逻辑像素，经验值）。
-        const SPLIT_MIN: f32 = 240.0;
         // 分隔线两侧各放宽的可拖动范围（逻辑像素，经验值）。
         const GRIP: f32 = 4.0;
         let share = self.preview.split_share.unwrap_or(0.5);
@@ -860,6 +861,16 @@ impl App {
         l.text.w = (l.text.w - shrink).max(0.0);
         // 查找条贴着编辑区右边。
         l.search.x -= shrink;
+    }
+
+    /// 整个编辑区（分栏时含左右两半）是否放得下分栏预览。
+    pub(crate) fn markdown_split_fits(&self) -> bool {
+        let full_w = if self.layout.split.w > 0.0 {
+            self.layout.split.right() - self.layout.editor.x
+        } else {
+            self.layout.editor.w
+        };
+        full_w >= SPLIT_MIN * 2.0
     }
 
     /// 右上角的提示、冲突卡片和输入条所在的区域：平常是编辑区；面板铺满编辑区一栏时是面板

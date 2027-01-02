@@ -247,6 +247,9 @@ cmd-toggle-read-only-all = Toggle Read-Only Mode
 cmd-toggle-read-only = Toggle Read-Only for This File
 cmd-toggle-preview = Toggle Preview
 cmd-markdown-source-mode = Toggle Source Mode
+cmd-markdown-live-preview = Live Preview
+cmd-markdown-source-view = Source Mode
+cmd-markdown-split-preview = Split Preview
 
 ## Command feedback
 

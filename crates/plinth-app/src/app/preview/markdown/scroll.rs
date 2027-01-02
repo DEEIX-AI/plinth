@@ -649,6 +649,9 @@ impl App {
             self.preview.markdown.align = Some(doc.id);
             return None;
         }
+        if mode == PreviewMode::Split {
+            self.preview.markdown.synced = None;
+        }
         let laid = self.preview.markdown.session.layout.as_ref()?;
         (old == PreviewMode::Preview && self.preview.markdown.session.doc_id == Some(doc.id))
             .then(|| laid.line_of_y(self.preview.markdown.scroll(), doc.text().line_count()))
