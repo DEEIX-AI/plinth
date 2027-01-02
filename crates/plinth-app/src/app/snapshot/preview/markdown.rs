@@ -946,3 +946,164 @@ fn polish_anchor_edit_does_not_flash_and_direct_open_expires() {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[test]
+fn escape_collapses_fenced_code_block_without_vertical_shift_or_blank_lines() {
+    use plinth_editor::Command;
+    use plinth_typeset::Item;
+    use winit::keyboard::{Key, NamedKey};
+
+    fn text_baseline(app: &App, needle: &str) -> Option<f32> {
+        let laid = app.preview.markdown.session.layout.as_ref()?;
+        for (_, y, block) in laid.iter_blocks() {
+            for item in block.items() {
+                if let Item::Text { text, baseline, .. } = item
+                    && text.contains(needle)
+                {
+                    return Some(y + *baseline);
+                }
+            }
+        }
+        None
+    }
+
+    let source = "```rust\nlet page_width = 720;\nprintln!(\"{page_width}\");\n```\n\n## 段落间距\n\n正文。\n";
+    let (mut app, dir) = live_editing_doc("code-esc-collapse", source, "page_width", |_| {});
+    settle(&mut app);
+
+    // Edit and undo inside the code block; fences remain visible while focused.
+    app.run(Command::Insert("0".into()));
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert!(app.live_editing());
+    assert!(
+        app.preview
+            .markdown
+            .full_text()
+            .unwrap()
+            .contains("```rust")
+    );
+    let let_y_before = text_baseline(&app, "let").expect("let line baseline");
+    let heading_y_before = text_baseline(&app, "段落间距").expect("heading baseline");
+
+    // Layered Esc: selection clears first while keeping fences open.
+    let sel_start = source.find("page_width").unwrap();
+    let sel_end = sel_start + "page_width".len();
+    {
+        let doc = app.editor.active_mut().unwrap();
+        let rope = doc.text().rope().unwrap();
+        doc.selection =
+            plinth_core::Selection::new(rope.byte_to_char(sel_start), rope.byte_to_char(sel_end));
+    }
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(app.editor.active().unwrap().selection.is_empty());
+    assert!(app.live_editing());
+    assert!(
+        app.preview
+            .markdown
+            .full_text()
+            .unwrap()
+            .contains("```rust")
+    );
+
+    // Active IME preedit consumes Esc without collapsing fences.
+    app.ime.preedit = "dai".into();
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    app.ime.preedit.clear();
+    assert!(app.live_editing());
+
+    // Plain Esc collapses the fences back to reading style with 0 pt vertical shift.
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(!app.live_editing());
+    assert!(
+        !app.preview
+            .markdown
+            .full_text()
+            .unwrap()
+            .contains("```rust")
+    );
+    let let_y_after = text_baseline(&app, "let").expect("let line baseline after Esc");
+    let heading_y_after = text_baseline(&app, "段落间距").expect("heading baseline after Esc");
+    assert!(
+        (let_y_after - let_y_before).abs() < 0.01,
+        "let shifted: {let_y_before} -> {let_y_after}"
+    );
+    assert!(
+        (heading_y_after - heading_y_before).abs() < 0.01,
+        "heading shifted: {heading_y_before} -> {heading_y_after}"
+    );
+    assert_eq!(doc_text(&app), source);
+
+    // Subsequent typing edits inside the code block at the preserved caret position.
+    app.insert_typed_text("X".into());
+    settle(&mut app);
+    assert!(doc_text(&app).contains("let page_widthX = 720;"));
+    assert!(doc_text(&app).contains("## 段落间距\n\n正文。\n"));
+    app.run(Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+
+    // Caret on opening or closing fence collapses and lands safely inside the code body.
+    for fence_target in ["```rust", "```"] {
+        let byte = if fence_target == "```" {
+            source.rfind("```").unwrap()
+        } else {
+            source.find("```rust").unwrap()
+        };
+        let pos = app
+            .editor
+            .active()
+            .unwrap()
+            .text()
+            .rope()
+            .unwrap()
+            .byte_to_char(byte);
+        app.editor.active_mut().unwrap().selection = plinth_core::Selection::point(pos);
+        app.start_live_editing();
+        settle(&mut app);
+        assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+        settle(&mut app);
+        assert!(!app.live_editing());
+        app.insert_typed_text("Y".into());
+        settle(&mut app);
+        let text = doc_text(&app);
+        assert!(
+            text.starts_with("```rust\n"),
+            "opening fence mutated: {text}"
+        );
+        assert!(
+            text.contains("\n```\n\n## 段落间距"),
+            "closing fence mutated: {text}"
+        );
+        app.run(Command::Undo);
+        settle(&mut app);
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn escape_closes_suggest_before_collapsing_fenced_code_block() {
+    use winit::keyboard::{Key, NamedKey};
+
+    let source = "```rust\nlet x = 1;\n```\n";
+    let (mut app, dir) = live_editing_doc("code-esc-suggest", source, "let x", |_| {});
+    settle(&mut app);
+    assert!(app.live_editing());
+
+    // Open the real completion/suggest popup inside the code block.
+    app.open_code_language_picker(0, plinth_render::Rect::new(20.0, 20.0, 40.0, 18.0));
+    paint(&mut app);
+    assert!(app.preview.markdown.suggest.at.is_some());
+    assert!(app.suggest_key(&Key::Named(NamedKey::Escape)));
+    assert!(app.preview.markdown.suggest.at.is_none());
+    assert!(app.live_editing(), "first Esc should only close suggest");
+
+    // Second Esc collapses the fenced code block.
+    assert!(app.markdown_key(&Key::Named(NamedKey::Escape), false));
+    settle(&mut app);
+    assert!(!app.live_editing());
+    let _ = std::fs::remove_dir_all(&dir);
+}
