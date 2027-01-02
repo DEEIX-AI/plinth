@@ -1022,6 +1022,22 @@ impl App {
                 self.focus = Focus::Editor;
                 self.switch_editor_mode(mode);
             }
+            MarkdownLivePreview => {
+                self.focus = Focus::Editor;
+                self.switch_editor_mode(PreviewMode::Preview);
+            }
+            MarkdownSourceView => {
+                self.focus = Focus::Editor;
+                self.switch_editor_mode(PreviewMode::Source);
+            }
+            MarkdownSplitPreview => {
+                if !self.markdown_split_fits() {
+                    self.flash(plinth_i18n::t!("preview-split-too-narrow"));
+                    return Some(true);
+                }
+                self.focus = Focus::Editor;
+                self.switch_editor_mode(PreviewMode::Split);
+            }
             ToggleReadOnly => self.toggle_read_only(),
             ToggleReadOnlyAll => self.set_read_only_all(!self.editor.all_locked()),
             ToggleWordWrap => self.settings_toggle(crate::layout::Setting::WordWrap),
@@ -1115,10 +1131,10 @@ impl App {
             }
             Action::TogglePreview if !self.preview_switch_available() => return false,
             Action::MarkdownSourceMode
-                if !self
-                    .editor
-                    .active()
-                    .is_some_and(|doc| doc.preview_kind() == Some(PreviewKind::Markdown)) =>
+            | Action::MarkdownLivePreview
+            | Action::MarkdownSourceView
+            | Action::MarkdownSplitPreview
+                if !self.markdown_edit_mode_available() =>
             {
                 return false;
             }

@@ -126,9 +126,24 @@ impl App {
         }
         items.extend([
             MenuEntry::TextWidth(is_markdown),
-            MenuEntry::Item(
-                MenuCommand::DesktopAction(Action::MarkdownSourceMode),
-                self.desktop_menu_state(Action::MarkdownSourceMode).enabled,
+            MenuEntry::Submenu(
+                t!("menu-edit-mode-group").to_owned(),
+                Some(crate::app::desktop_menu::spec::MenuAnchorIcon::Code),
+                vec![
+                    MenuEntry::Item(
+                        MenuCommand::DesktopAction(Action::MarkdownLivePreview),
+                        self.desktop_menu_state(Action::MarkdownLivePreview).enabled,
+                    ),
+                    MenuEntry::Item(
+                        MenuCommand::DesktopAction(Action::MarkdownSourceView),
+                        self.desktop_menu_state(Action::MarkdownSourceView).enabled,
+                    ),
+                    MenuEntry::Item(
+                        MenuCommand::DesktopAction(Action::MarkdownSplitPreview),
+                        self.desktop_menu_state(Action::MarkdownSplitPreview)
+                            .enabled,
+                    ),
+                ],
             ),
             MenuEntry::Item(
                 MenuCommand::DesktopAction(Action::ToggleHideMarkdownSyntax),

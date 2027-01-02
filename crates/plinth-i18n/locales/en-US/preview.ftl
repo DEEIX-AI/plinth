@@ -3,6 +3,7 @@
 ## Preview mode
 
 preview-mode-unsupported = Preview is only available for Markdown, HTML, SVG, Mermaid, JSON, Base, CSV, and TSV files
+preview-split-too-narrow = Window is too narrow for split preview
 preview-markdown-large-source = Switched to source mode because this document is too large or complex to preview.
 preview-markdown-layout-loading = Laying out Markdown… { $percent }%
 preview-json-loading = Building JSON graph…

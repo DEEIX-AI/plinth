@@ -294,6 +294,9 @@ impl Action {
             MarkdownCopyHtml => "Copy as HTML",
             MarkdownCopyRich => "Copy as Rich Text",
             MarkdownSourceMode => "Toggle Source Mode",
+            MarkdownLivePreview => "Live Preview",
+            MarkdownSourceView => "Source Mode",
+            MarkdownSplitPreview => "Split Preview",
             _ => return None,
         })
     }

@@ -3,6 +3,7 @@
 ## 预览模式
 
 preview-mode-unsupported = 仅支持预览 Markdown、HTML、SVG、Mermaid、JSON、Base、CSV 和 TSV 文件
+preview-split-too-narrow = 窗口太窄，无法显示分栏预览
 preview-markdown-large-source = 文档过大或结构过于复杂，已切换到源码模式。
 preview-markdown-layout-loading = 正在排版 Markdown… { $percent }%
 preview-json-loading = 正在生成 JSON 结构图…

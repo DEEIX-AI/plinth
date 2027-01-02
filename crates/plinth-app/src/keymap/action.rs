@@ -350,6 +350,12 @@ pub enum Action {
     TogglePreview,
     /// 在 Markdown 的排版视图与源码模式之间切换。
     MarkdownSourceMode,
+    /// 将当前 Markdown 文档切换到即时预览模式。
+    MarkdownLivePreview,
+    /// 将当前 Markdown 文档切换到源码模式。
+    MarkdownSourceView,
+    /// 将当前 Markdown 文档切换到分栏预览模式。
+    MarkdownSplitPreview,
     /// 在 Markdown 富文本视图中切换是否隐藏语法标记。
     ToggleHideMarkdownSyntax,
     /// 把当前标签设为只读或恢复为可以编辑。
@@ -732,6 +738,9 @@ impl Action {
             MarkdownCopyHtml => t!("cmd-markdown-copy-html"),
             MarkdownCopyRich => t!("cmd-markdown-copy-rich"),
             MarkdownSourceMode => t!("cmd-markdown-source-mode"),
+            MarkdownLivePreview => t!("cmd-markdown-live-preview"),
+            MarkdownSourceView => t!("cmd-markdown-source-view"),
+            MarkdownSplitPreview => t!("cmd-markdown-split-preview"),
             _ => return None,
         })
     }
@@ -1134,6 +1143,9 @@ pub const ACTIONS: &[Action] = {
         MarkdownInsertDate,
         MarkdownClearFormatting,
         MarkdownSourceMode,
+        MarkdownLivePreview,
+        MarkdownSourceView,
+        MarkdownSplitPreview,
         ToggleHideMarkdownSyntax,
         MarkdownFocusMode,
         MarkdownFocusParagraph,

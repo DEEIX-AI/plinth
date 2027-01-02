@@ -78,7 +78,10 @@ impl Action {
             | MarkdownCopyRich
             | FormatCjkSpacing
             | ToggleHideMarkdownSyntax
-            | MarkdownSourceMode => Group::Writing,
+            | MarkdownSourceMode
+            | MarkdownLivePreview
+            | MarkdownSourceView
+            | MarkdownSplitPreview => Group::Writing,
             Undo
             | Redo
             | Cut

@@ -84,6 +84,36 @@ impl App {
         }
     }
 
+    /// 当前活动文档是否为可切换编辑模式（即时预览 / 源码 / 分栏）的 Markdown 文本。
+    pub(crate) fn markdown_edit_mode_available(&self) -> bool {
+        self.editor.active().is_some_and(|doc| {
+            let reading = matches!(doc.reading, Some(plinth_editor::Reading::Ready(_)));
+            let converted = (doc.unsupported.as_ref())
+                .is_some_and(plinth_editor::Unsupported::reads_as_markdown);
+            !reading
+                && !converted
+                && doc.edits_text()
+                && doc.preview_kind() == Some(plinth_editor::PreviewKind::Markdown)
+        })
+    }
+
+    /// 返回当前活动 Markdown 文档实际生效的编辑模式。
+    ///
+    /// 编辑区过窄无法分栏时，`place_split` 会隐藏右侧预览并只显示源码；此时返回
+    /// `PreviewMode::Source`，避免菜单勾选「分栏预览」却看不到右侧栏。
+    pub(crate) fn effective_markdown_mode(&self) -> Option<PreviewMode> {
+        if !self.markdown_edit_mode_available() {
+            return None;
+        }
+        let doc = self.editor.active()?;
+        let mode = doc.preview_mode();
+        if mode == PreviewMode::Split && self.layout.split.w <= 0.0 {
+            Some(PreviewMode::Source)
+        } else {
+            Some(mode)
+        }
+    }
+
     /// 用户从源码切回排版时继续编辑。自动打开预览时仍保持阅读状态。
     ///
     /// 对 Markdown 文档切换模式仅作用于当前文档；新文档的初始视图由设置中的
