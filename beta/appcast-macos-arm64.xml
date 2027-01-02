@@ -3,15 +3,15 @@
   <channel>
     <title>plinth</title>
     <item>
-      <title>0.1.6</title>
-      <sparkle:version>0.1.6</sparkle:version>
-      <sparkle:shortVersionString>0.1.6</sparkle:shortVersionString>
+      <title>0.1.7</title>
+      <sparkle:version>0.1.7</sparkle:version>
+      <sparkle:shortVersionString>0.1.7</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>11.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.6/Plinth-0.1.6-macos-arm64.dmg" length="14824538" type="application/octet-stream" sparkle:os="macos" arch="arm64" sparkle:edSignature="QZzMRem0ls50Sxtpw6uvMfMXvtbNcGC8DRswTo/xpnLCg21LfsqeriBJPAfrapGT6k3fWm4tuzQeSEJiG04HDw=="/>
+      <enclosure url="https://github.com/DEEIX-AI/plinth/releases/download/v0.1.7/Plinth-0.1.7-macos-arm64.dmg" length="14868596" type="application/octet-stream" sparkle:os="macos" arch="arm64" sparkle:edSignature="egbnLqQCasFy2GJbgK2ZAv6IDCKW6gquUylVYkJ/BCwQprW9wUjUKI2v6Kx//A0O3ue9JgL+6ff+0csbX3qPDw=="/>
     </item>
   </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: e9UFnbFskcZUQJ4zVJ3qrAq6PPU/rMUs7EGaixwBJojH7VL9Yeej/ITDm18xMyFnkexWTsfReWrjZjOSTLITDQ==
+edSignature: rXfXHzWtM5v6je/phYmu3IiPEwKD+8+RW3b9hzxxPh031pV15TUVRqpFNm7W0C9wNnVdNdvAFh2HsEZfP2SVBQ==
 length: 730
 -->
