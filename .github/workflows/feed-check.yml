@@ -1,0 +1,24 @@
+name: Verify published feeds
+on:
+  push:
+    branches: [fix/release-feed-challenges]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+      - name: Verify public release and check both feed mirrors
+        env:
+          GITHUB_API_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v0.1.7
+          SOURCE_SHA: 6ec87b4a78047c61f445d3d484e7ad378b0c3a0f
+        run: node release/distribution/verify-published.mjs --tag "$RELEASE_TAG" --sha "$SOURCE_SHA" --skip-r2 --report-feed-challenges
