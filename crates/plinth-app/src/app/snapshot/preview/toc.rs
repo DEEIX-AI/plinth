@@ -11,6 +11,17 @@ use crate::app::preview::markdown::TocTarget;
 use crate::app::{Hover, MarkdownHover};
 use crate::layout::Setting;
 
+fn heading_tops(app: &App) -> Vec<f32> {
+    let parsed = app.preview.markdown.session.parsed.as_ref().unwrap();
+    let laid = markdown_layout(app);
+    parsed
+        .render_index
+        .heading_blocks()
+        .iter()
+        .map(|&i| laid.top(i))
+        .collect()
+}
+
 fn find_toc(app: &App, target: TocTarget) -> Option<Rect> {
     app.hits.markdown_toc.rect_of(&target)
 }
@@ -29,13 +40,30 @@ fn rest_on_toc(app: &mut App, x: f32, y: f32) {
 }
 
 #[test]
+fn toc_updates_after_heading_edit_and_undo() {
+    let source = "intro\n\n# A\n\nBody\n\nTail\n";
+    let (mut app, dir) = live_doc("md-toc-edit", source);
+    put_caret(&mut app, "Body", false);
+    assert!(find_toc(&app, TocTarget::Bars).is_none());
+    app.insert_typed_text("## ".into());
+    put_caret(&mut app, "Tail", true);
+    assert_eq!(heading_tops(&app).len(), 2);
+    assert!(find_toc(&app, TocTarget::Bars).is_some());
+    app.run(plinth_editor::Command::Undo);
+    settle(&mut app);
+    assert_eq!(doc_text(&app), source);
+    assert!(find_toc(&app, TocTarget::Bars).is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn toc_respects_heading_count_and_setting_toggle() {
     let (single, dir1) = live_doc("md-toc-single", "# Only One Heading\n\nSome body text.\n");
     assert!(single.hits.markdown_toc.is_empty());
     let _ = std::fs::remove_dir_all(&dir1);
 
     let (mut app, dir2) = readme("md-toc-toggle", false, PreviewMode::Preview);
-    assert_eq!(app.preview.markdown.toc.heading_tops().len(), 2);
+    assert_eq!(heading_tops(&app).len(), 2);
     assert!(find_toc(&app, TocTarget::Bars).is_some());
 
     app.settings_toggle(Setting::MarkdownOutline);
@@ -46,7 +74,7 @@ fn toc_respects_heading_count_and_setting_toggle() {
     app.settings_toggle(Setting::MarkdownOutline);
     assert_eq!(app.config.markdown_outline, Some(true));
     paint(&mut app);
-    assert_eq!(app.preview.markdown.toc.heading_tops().len(), 2);
+    assert_eq!(heading_tops(&app).len(), 2);
     assert!(find_toc(&app, TocTarget::Bars).is_some());
 
     let _ = std::fs::remove_dir_all(&dir2);
@@ -102,11 +130,10 @@ fn toc_hover_reveal_alignment_cursor_jump_and_split_mode() {
     settle(&mut app);
     let max = (app.preview.markdown.height - app.preview.markdown.area.h).max(0.0);
     assert!(
-        (app.preview.markdown.scroll() - app.preview.markdown.toc.heading_tops()[1].min(max)).abs()
-            < 1.0,
+        (app.preview.markdown.scroll() - heading_tops(&app)[1].min(max)).abs() < 1.0,
         "scroll={} top={} max={max}",
         app.preview.markdown.scroll(),
-        app.preview.markdown.toc.heading_tops()[1]
+        heading_tops(&app)[1]
     );
     paint(&mut app);
     assert_eq!(app.preview.markdown.toc.current_heading(), Some(1));
@@ -260,6 +287,13 @@ fn toc_long_list_isolates_wheel_and_cancels_scrollbar_drag_on_esc() {
     paint(&mut app);
     assert_eq!(app.preview.markdown.toc.shift_rows(), before_shift);
     assert_eq!(listed(&app)[0], 3);
+
+    // 第一个可点击行现对应第 4 个标题，跳转使用原文档序号。
+    let target = find_toc(&app, TocTarget::Heading(3)).unwrap();
+    let top = heading_tops(&app)[3];
+    click(&mut app, (target.x + 18.0, target.y + target.h / 2.0));
+    settle(&mut app);
+    assert!((app.preview.markdown.scroll() - top).abs() < 1.0);
 
     let _ = std::fs::remove_dir_all(&dir);
 }
