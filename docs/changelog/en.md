@@ -1,3 +1,27 @@
+## 0.1.7 · 2027-01-02
+
+### ✨ Feature
+
+- Drag tools in the right sidebar to reorder them. You can move or hide each extension panel independently.
+- Choose a four-character first-line indent without changing the Markdown source.
+- On Windows and Linux, show File, Edit and other menus in the custom title bar. They collapse into a single button when the window gets narrow.
+- On Windows, choose the system title bar and window buttons in **Settings → Appearance**.
+- Use the KDE Plasma global menu to control the active Plinth window.
+
+### ⚡ Optimization
+
+- Reopening a workspace restores expanded folders, sidebar views, link and tag filters, and your reading position in open notes.
+- The default text column is narrower, with more space around it. Settings, sidebars and extension panels now share the same control styles.
+- Theme Studio preserves inherited component styles. **Plinth now loads only V2 themes.** Book requires version 1.0.1. For custom V1 themes, keep the original and convert a copy with `cargo xtask theme migrate old.toml new.toml`.
+
+### 🐛 Fixed
+
+- Read-only mode stays on when you switch or open notes in the same window. Leaving the mode keeps individual file locks in place.
+- After a Plinth upgrade, Extensions still lists compatible older language packs. Existing translations remain active. Missing messages and messages with incompatible arguments appear in English.
+- Typewriter mode keeps the current line about 45% down the editor from the first line. You can still scroll freely to read.
+- Selections stay visible across highlighted text and image source markup.
+- File type switches are available when the file tree uses custom filters, even if you have never changed the visibility setting.
+
 ## 0.1.6 · 2026-12-31
 
 ### ✨ Feature
