@@ -7,33 +7,62 @@ $ExpectedSha256 = $env:PLINTH_UPDATE_SHA256
 $Executable = $env:PLINTH_UPDATE_EXE
 $Installer = $env:PLINTH_UPDATE_KIND
 $Relaunch = $env:PLINTH_UPDATE_RELAUNCH
-# Kept for the catch block: the environment variables are removed before the installer runs.
-$Log = if ($Setup) { Join-Path (Split-Path -Parent $Setup) 'install-error.log' }
+$Result = $env:PLINTH_UPDATE_RESULT
+$Version = $env:PLINTH_UPDATE_VERSION
 $setupLock = $null
+$stage = 'start'
+function Save-Result([string]$value) {
+    if ($Result) { [IO.File]::WriteAllText($Result, $value) }
+}
+function Wait-ForFiles([string]$directory) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    foreach ($file in @('plinth.exe', 'plinth-pty.exe', 'OpenConsole.exe', 'conpty.dll')) {
+        $path = Join-Path $directory $file
+        while ([IO.File]::Exists($path)) {
+            try {
+                $probe = [IO.File]::Open($path, 'Open', 'Read', 'None')
+                $probe.Dispose()
+                break
+            } catch {
+                $code = $_.Exception.GetBaseException().HResult -band 0xffff
+                if ($code -notin @(32, 33) -or $timer.Elapsed.TotalSeconds -ge 10) { throw }
+                Start-Sleep -Milliseconds 200
+            }
+        }
+    }
+}
 try {
     # The installer and the relaunched application inherit this environment.
     Remove-Item -Path Env:PLINTH_UPDATE_*
-    $parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
-    if ($parent) { $parent.WaitForExit() }
-    # Hold a read-only shared handle while verifying SHA-256 and running the installer so
-    # other processes cannot overwrite or rename $Setup during UAC elevation (anti-TOCTOU).
-    if ([string]::IsNullOrWhiteSpace($ExpectedSha256)) { throw 'missing expected installer hash' }
-    $setupLock = [System.IO.File]::Open(
-        $Setup,
-        [System.IO.FileMode]::Open,
-        [System.IO.FileAccess]::Read,
-        [System.IO.FileShare]::Read
-    )
-    $sha = [System.Security.Cryptography.SHA256]::Create()
-    try {
-        $actualHash = ([System.BitConverter]::ToString($sha.ComputeHash($setupLock)) -replace '-', '').ToLowerInvariant()
-    } finally {
-        $sha.Dispose()
-    }
-    if ($actualHash -ne $ExpectedSha256.ToLowerInvariant()) {
-        throw "installer hash mismatch: expected $ExpectedSha256, got $actualHash"
+    if ($ParentId -gt 0) {
+        $parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
+        if ($parent) { $parent.WaitForExit() }
     }
     $directory = Split-Path -Parent $Executable
+    $stage = 'locked'
+    Wait-ForFiles $directory
+    $before = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+    # Retry sharing violations during both open and read. Keep the verified handle
+    # through elevation and installation so the package cannot be replaced.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        try {
+            $setupLock = [IO.File]::Open($Setup, [IO.FileMode]::Open, [IO.FileAccess]::Read, [System.IO.FileShare]::Read)
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $actualHash = [BitConverter]::ToString($sha.ComputeHash($setupLock)).Replace('-', '') }
+            finally { $sha.Dispose() }
+            break
+        } catch {
+            if ($setupLock) { $setupLock.Dispose(); $setupLock = $null }
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($code -notin @(32, 33)) { $stage = 'package'; throw }
+            if ($timer.Elapsed.TotalSeconds -ge 10) { throw }
+            Start-Sleep -Milliseconds 200
+        }
+    }
+    $stage = 'package'
+    if (-not $ExpectedSha256 -or $actualHash -ne $ExpectedSha256) { throw 'Package verification failed' }
+    $stage = 'installer'
     if ($Installer -eq 'msi') {
         $parameters = @{
             FilePath = "$env:SystemRoot/System32/msiexec.exe"
@@ -48,17 +77,30 @@ try {
         # NSIS requires /D to be last and unquoted; it consumes the remaining command line.
         $process = Start-Process -FilePath $Setup -ArgumentList "/S /D=$directory" -Wait -PassThru
     }
-    if ($process.ExitCode -notin @(0, 1641, 3010)) { throw "installer failed with $($process.ExitCode)" }
-    if ($Relaunch -eq '1') { Start-Process -FilePath $Executable -WorkingDirectory $directory }
-    exit 0
+    if ($process.ExitCode -notin @(0, 1641, 3010)) {
+        $stage = "exit $($process.ExitCode)"
+        throw 'Installer failed'
+    }
+    $stage = 'version'
+    $after = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+    # CI also exercises a same-version maintenance install without a target version.
+    if ($Version -and $before -eq $after) {
+        if ($process.ExitCode -in @(1641, 3010)) { $stage = "reboot $Version" }
+        throw 'Executable unchanged'
+    }
+    Save-Result "installed $Version"
 } catch {
-    # Writing the log must not replace the error being reported: `$Setup` is empty when the
-    # caller passed no environment variables, and `Split-Path -Parent $null` would throw here.
-    if ($Log) {
-        try { $_ | Out-String | Set-Content -Path $Log -ErrorAction Stop }
-        catch { Write-Error "could not write $Log" -ErrorAction Continue }
+    try { Save-Result $stage } catch { Write-Error 'Cannot record update result' -ErrorAction Continue }
+    if ($Relaunch -eq '1' -and [IO.File]::Exists($Executable)) {
+        try { Start-Process -FilePath $Executable -WorkingDirectory (Split-Path -Parent $Executable) }
+        catch { Write-Error 'Cannot reopen Plinth' -ErrorAction Continue }
     }
     exit 1
 } finally {
     if ($setupLock) { $setupLock.Dispose() }
 }
+if ($Relaunch -eq '1') {
+    try { Start-Process -FilePath $Executable -WorkingDirectory $directory }
+    catch { Save-Result 'relaunch'; exit 1 }
+}
+exit 0

@@ -8,10 +8,11 @@ import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 
 import { CHANGELOG, extractChangelogSection } from "./check-release.mjs";
-import { allReleaseAssets, frozenAssets, frozenFile, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
-import { betaBranch, githubOnly, pinnedKeys, PUBLIC_REPOSITORY, releaseAssetUrl, requireUnified, signingGroup } from "./config.mjs";
+import { allReleaseAssets, frozenAssets, releaseAssets, releasePlatforms, requireFile } from "./collect-assets.mjs";
+import { ACTIVE_BETA_BRANCH, betaBranch, githubOnly, pinnedKeys, PUBLIC_REPOSITORY, releaseAssetUrl, requireUnified, signingGroup } from "./config.mjs";
 import { requireReleaseCI } from "./main-release.mjs";
 import { verificationKey, verifyFeed, verifyStagedUpdates } from "./sign-updates.mjs";
+import { frozenFile } from "./update-history.mjs";
 import { compareSemver, isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
 // SHA256SUMS uses the GNU coreutils format (`sha256sum -c SHA256SUMS`; on Windows compare with
@@ -124,7 +125,7 @@ export function betaBranchHead({ gh, repository, version = workspaceVersion() })
 export function syncBetaChannel({ gh, repository, directory, version, betaBranchSha, keys = pinnedKeys }) {
   if (githubOnly(version)) throw new Error("GitHub-only releases cannot update Beta");
   requireUnified(version);
-  const branch = betaBranch(version);
+  const branch = ACTIVE_BETA_BRANCH;
   const key = verificationKey(keys.unified);
   // Recheck the exact bytes being uploaded, including the platform and every enclosure.
   const feeds = releasePlatforms.map(platform => {
@@ -164,8 +165,6 @@ export function syncBetaChannel({ gh, repository, directory, version, betaBranch
     }));
   }
 
-  // Clients on releases/download/beta trust the legacy key. Never copy the
-  // current signer's feeds there, even if that release already exists.
   return `https://github.com/${repository}/tree/${branch}/beta`;
 }
 

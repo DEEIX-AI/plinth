@@ -33,6 +33,7 @@ deb 和 RPM 用户请继续用系统包管理器升级，安装完成后再打�
 ## 发布与恢复
 
 - 普通构建只需要 `signing` 环境里的 `PLINTH_UNIFIED_UPDATE_PRIVATE_KEY`。公钥 SHA-256 的前 16 位为 `4ba253fc32ff358d`。在生成安装包之前检查密钥，打包后复核公钥、通道、版本、架构、签名和安装类型。A、B 不进入新的公开构建任务。
+- 高于 0.1.6 的桌面构建增加 `dl.plinthwrite.com/stable/` 和 `dl.plinthwrite.com/beta/`。Windows 和 Linux 优先检查下载站，同一通道检查失败时再请求 GitHub。macOS 并行检查两个来源。清单保留原始签名字节，下载站的正式版入口对应 GitHub 的 `unified-` 清单。新清单里的安装包使用下载站现有的版本路径，R2 缺文件时重定向到 GitHub。
 - C 正式版清单使用 `releases/latest/download/unified-appcast-*.xml`。C 测试版使用独立分支 `update-channels-c` 下的 `beta/appcast-*.xml`。只同步最高可用版本，跳过仅在 GitHub 发布的 RC。修复只允许写入 C 的测试入口，禁止强制覆盖。
 - 0.0.1–0.0.5 固定访问旧仓库。四种清单地址匿名访问均返回 HTTP 404。切换 public 的清单不能改变这些已安装客户端的请求地址。0.0.6 开始使用现有公开仓库。0.0.6–0.0.10 的 Windows 和 Linux 安装包只有 x64，0.0.11 新增这两个平台的 ARM64 包。
 - 0.0.6 起的 A 组正式版入口为 `releases/latest/download/appcast-*.xml`。0.1.0–0.1.4 正式包携带指向 0.0.11 的六份 A 清单。0.1.5 和后续正式包改用 `release/common/legacy-stable/0.1.4/` 中已离线签名的六份 A 清单。Windows 和 Linux 使用 0.1.4 的原始发布文件，macOS 只提示手动安装。请保留 0.1.4 的公开下载。

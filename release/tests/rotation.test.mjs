@@ -3,8 +3,9 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { signingGroup, pinnedKeys, BETA_CHANNEL_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "../common/config.mjs";
-import { frozenFile, releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
+import { signingGroup, pinnedKeys, FROZEN_BETA_BASE, STABLE_CHANNEL_BASE, releaseAssetUrl, updateChannels } from "../common/config.mjs";
+import { frozenFile } from "../common/update-history.mjs";
+import { releaseAssets, releasePlatforms } from "../common/collect-assets.mjs";
 import { betaBranchHead, releaseNotes } from "../common/publish.mjs";
 import { checkSigner, verificationKey, verifyFeed } from "../common/sign-updates.mjs";
 
@@ -119,7 +120,7 @@ test("the same A verifier does not imply the same reachable Stable URL", () => {
 test("archived Beta fixtures retain the original key and address", () => {
   for (let patch = 2; patch <= 7; patch++) {
     const version = `0.1.0-beta.${patch}`;
-    const beta = patch === 2 ? STABLE_CHANNEL_BASE.replace("latest/download", "download/beta") : BETA_CHANNEL_BASE;
+    const beta = patch === 2 ? STABLE_CHANNEL_BASE.replace("latest/download", "download/beta") : FROZEN_BETA_BASE;
     assert.equal(updateChannels(version), `beta=${beta} stable=${STABLE_CHANNEL_BASE}`);
     const group = patch <= 3 ? "legacy" : "current";
     assert.equal(signingGroup(version), group);

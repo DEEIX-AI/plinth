@@ -6,25 +6,24 @@
 //! 都有才启用；应用在启动后 [`FIRST_CHECK`]、之后每隔 [`CHECK_INTERVAL`] 检查一次。
 //! 手动检查时可决定是否下载。自动检查只对支持应用内安装的升级在后台准备，核验后才显示入口。
 
-use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
-use std::sync::{Mutex, OnceLock, PoisonError, mpsc};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::Duration;
 
 use ed25519_dalek::VerifyingKey;
-use plinth_update::{Item, PayloadError};
+use plinth_update::Item;
 
 use crate::plinth::{PackageError, UpdateState, WindowKey};
 use crate::update_feed::{
     offer_update, public_key, remember_failure, resolve_available_channel, verify_appcast,
 };
-use crate::web::{Failure, curl, fetch, wget};
+use crate::web::{Failure, fetch};
 #[cfg(unix)]
 use appimage as platform;
 #[cfg(windows)]
 use installer as platform;
 pub use platform::FEED_FILE;
+use transfer::download_verified;
 
 /// 启动后第一次检查前的等待时间。
 ///
@@ -38,15 +37,6 @@ const CHECK_INTERVAL: Duration = Duration::from_secs(86_400);
 ///
 /// 超过该时长仍未返回时，该通道按没有回应处理。
 const FEED_TIMEOUT: u64 = 15;
-/// 下载时读取已下载大小的间隔。
-///
-/// 取 200 毫秒：进度每秒更新五次，看起来是连续的，读取文件大小的开销可以忽略。
-const PROGRESS_POLL: Duration = Duration::from_millis(200);
-/// 下载更新包的等待上限（秒）。
-///
-/// 超过该时长仍未返回时按下载失败处理；该时长按慢速网络下传输完整个安装包留出余量。
-const DOWNLOAD_TIMEOUT: u64 = 1800;
-
 /// 应用交给更新器的回调。持有 WORK 锁时只向事件循环投递消息，不得同步回调更新器。
 struct Hooks {
     /// 通知应用找到的新版本号；没有新版本时为 `None`，应用据此撤下提示。
@@ -304,7 +294,11 @@ pub fn start(
     if UPDATER.set(updater).is_err() {
         return true;
     }
-    report(UpdateState::Idle);
+    #[cfg(windows)]
+    let initial = installer::last_failure().map_or(UpdateState::Idle, UpdateState::InstallFailed);
+    #[cfg(not(windows))]
+    let initial = UpdateState::Idle;
+    report(initial);
     std::thread::spawn(move || {
         std::thread::sleep(FIRST_CHECK);
         loop {
@@ -394,7 +388,7 @@ pub fn check(requester: Option<WindowKey>) {
     let feeds = updater.feeds.exact(channel).to_vec();
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
-        let newer = race(&feeds, &updater.key, channel).map(|item| {
+        let newer = check_feeds(&feeds, &updater.key, channel).map(|item| {
             offer_update(&item.version, plinth_version::VERSION, channel).then_some(item)
         });
         // 机器级 MSI 会在退出时请求管理员权限，须先由用户主动选择更新。
@@ -493,6 +487,13 @@ fn prepare_package(updater: &Updater, target: &Path, item: Item, epoch: u64) {
 
 /// 事件循环结束后应用已准备好的更新；仅在退出流程确认重启时启动新版本。
 pub fn after_exit(relaunch: bool) {
+    #[cfg(windows)]
+    if let Some((program, version)) =
+        work(|w| Some((w.ready.take()?, w.item.as_ref()?.version.clone())))
+    {
+        installer::after_exit(&program, &version, relaunch);
+    }
+    #[cfg(unix)]
     if let Some(program) = work(|w| w.ready.take()) {
         platform::after_exit(&program, relaunch);
     }
@@ -533,28 +534,27 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
 }
 
 /// 返回首个通过验签且适用于本机的更新包。
-fn race(
+fn check_feeds(
     feeds: &[String],
     key: &VerifyingKey,
     channel: plinth_config::UpdateChannel,
 ) -> Result<Item, Failure> {
-    let (tx, rx) = mpsc::channel();
-    for feed in feeds {
-        let (tx, feed, key) = (tx.clone(), feed.clone(), *key);
-        std::thread::spawn(move || {
-            let body = fetch(&feed, FEED_TIMEOUT, Some(4 * 1024 * 1024)).and_then(|bytes| {
-                let arch = std::env::consts::ARCH;
-                #[cfg(windows)]
-                let installer = platform::current_kind().map(|kind| kind.name());
-                #[cfg(not(windows))]
-                let installer = None;
-                verify_appcast(&bytes, &key, channel, platform::OS, arch, installer)
-            });
-            let _ = tx.send(body);
-        });
-    }
-    drop(tx);
-    first_verified(rx)
+    #[cfg(windows)]
+    let installer = platform::current_kind().map(|kind| kind.name());
+    #[cfg(not(windows))]
+    let installer = None;
+    // 按配置顺序尝试，首个有效响应即停止，不为成功的检查再向备用源发送请求。
+    first_verified(feeds.iter().map(|feed| {
+        let bytes = fetch(feed, FEED_TIMEOUT, Some(4 * 1024 * 1024))?;
+        verify_appcast(
+            &bytes,
+            key,
+            channel,
+            platform::OS,
+            std::env::consts::ARCH,
+            installer,
+        )
+    }))
 }
 
 fn first_verified(
@@ -570,202 +570,12 @@ fn first_verified(
     Err(reason.unwrap_or(Failure::Invalid))
 }
 
-/// 两种安装方式使用相同的下载和验证步骤。传输结束后仍需核对整个文件。
-#[allow(
-    clippy::disallowed_methods,
-    reason = "local-only: reads staged local updater files"
-)]
-fn download_verified(
-    item: &Item,
-    path: &Path,
-    key: &VerifyingKey,
-    progress: &dyn Fn(UpdateState),
-    should_commit: &dyn Fn() -> bool,
-) -> Result<String, PackageError> {
-    let shown = std::cell::Cell::new(0);
-    let show_percent = |percent| {
-        if percent != shown.replace(percent) {
-            progress(UpdateState::Downloading(item.version.clone(), percent));
-        }
-    };
-    download(&item.url, path, item.length, &show_percent, should_commit)?;
-    progress(UpdateState::Verifying(item.version.clone()));
-    let bytes = std::fs::read(path).map_err(|_| PackageError::Storage)?;
-    verify(item, &bytes, key)?;
-    let digest = plinth_config::sha256_hex(&bytes);
-    if !should_commit() {
-        return Err(PackageError::Download(None));
-    }
-    Ok(digest)
-}
-
-/// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。
-///
-/// 下载期间每隔 [`PROGRESS_POLL`] 按 `path` 的大小与预期的 `length`（字节）算出已下载的百分比，
-/// 交给 `progress`。
-///
-/// # Errors
-///
-/// 命令无法运行或下载失败时返回错误类型。
-fn download(
-    url: &str,
-    path: &Path,
-    length: u64,
-    progress: &dyn Fn(u8),
-    should_commit: &dyn Fn() -> bool,
-) -> Result<(), PackageError> {
-    let deadline = Instant::now() + Duration::from_secs(DOWNLOAD_TIMEOUT);
-    let timeout = DOWNLOAD_TIMEOUT.to_string();
-    let max_size = (length > 0).then(|| length.to_string());
-    let mut curl = curl();
-    let proxied = plinth_editor::proxy::configured(&curl);
-    let proto = if cfg!(test) {
-        "=http,https,file"
-    } else {
-        "=https"
-    };
-    let proto_redir = if cfg!(test) { "=http,https" } else { "=https" };
-    curl.args([
-        "--fail",
-        "--silent",
-        "--show-error",
-        "--location",
-        "--max-redirs",
-        "5",
-        "--proto",
-        proto,
-        "--proto-redir",
-        proto_redir,
-    ])
-    .args(["--max-time", &timeout]);
-    if let Some(limit) = &max_size {
-        curl.args(["--max-filesize", limit]);
-    }
-    let curl = curl
-        .arg("--output")
-        .arg(path)
-        .args(["--", url])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn();
-    let (child, wget) = match curl {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            if !cfg!(test) && !url.starts_with("https://") {
-                return Err(PackageError::Download(None));
-            }
-            let mut cmd = wget();
-            cmd.args(["--quiet", "--max-redirect=5", "--timeout", &timeout]);
-            if url.starts_with("https://") {
-                cmd.arg("--https-only");
-            }
-            let child = cmd
-                .arg("--output-document")
-                .arg(path)
-                .args(["--", url])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .map_err(|_| PackageError::Download(None))?;
-            (child, true)
-        }
-        result => (result.map_err(|_| PackageError::Download(None))?, false),
-    };
-    let output =
-        watch(child, path, length, deadline, progress, should_commit).map_err(|e| {
-            match e.kind() {
-                io::ErrorKind::InvalidData => PackageError::Size,
-                io::ErrorKind::TimedOut => PackageError::Download(Some(Failure::Timeout)),
-                _ => PackageError::Download(None),
-            }
-        })?;
-    if output.status.success() {
-        return Ok(());
-    }
-    // curl 也可能在轮询发现超限之前就因 --max-filesize 退出。
-    Err(match (wget, output.status.code()) {
-        (false, Some(63)) => PackageError::Size,
-        (false, Some(23)) | (true, Some(3)) => PackageError::Storage,
-        _ => PackageError::Download(
-            crate::web::failure(
-                &output,
-                if wget {
-                    crate::web::FetchTool::Wget
-                } else {
-                    crate::web::FetchTool::Curl
-                },
-                proxied,
-            )
-            .public_reason(),
-        ),
-    })
-}
-
-/// 等下载命令 `child` 结束，期间按 `path` 的大小报告进度（见 [`download`]），返回命令的输出。
-///
-/// 两个命令都只在出错时写标准错误，内容很少，结束前不读也不会写满管道。
-#[allow(
-    clippy::disallowed_methods,
-    reason = "local-only: update packages download to local disk"
-)]
-fn watch(
-    mut child: Child,
-    path: &Path,
-    length: u64,
-    deadline: Instant,
-    progress: &dyn Fn(u8),
-    should_commit: &dyn Fn() -> bool,
-) -> io::Result<std::process::Output> {
-    while child.try_wait()?.is_none() {
-        if !should_commit() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "更新通道已切换"));
-        }
-        let done = std::fs::metadata(path).map_or(0, |m| m.len());
-        if length > 0 && done > length {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "下载文件超过预期大小",
-            ));
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "下载超时"));
-        }
-        progress(percent(done, length));
-        std::thread::sleep(PROGRESS_POLL);
-    }
-    child.wait_with_output()
-}
-
-/// 已下载 `done` 字节、共 `length` 字节时的百分比，0 到 100；`length` 为 0 时为 0。
-pub(crate) fn percent(done: u64, length: u64) -> u8 {
-    if length == 0 {
-        return 0;
-    }
-    u8::try_from(done.min(length) * 100 / length).unwrap_or(100)
-}
-
-/// 核对下载的内容：长度与 appcast 中的一致，且签名由 `key` 对应的私钥签出。
-///
-/// # Errors
-///
-/// 长度或签名不符时返回错误信息。
-fn verify(item: &Item, bytes: &[u8], key: &VerifyingKey) -> Result<(), PackageError> {
-    item.verify(bytes, key).map_err(|error| match error {
-        PayloadError::Size => PackageError::Size,
-        PayloadError::Signature => PackageError::Signature,
-    })
-}
-
 #[cfg(unix)]
 mod appimage;
+#[cfg(any(windows, test))]
+pub(crate) mod install_result;
 #[cfg(windows)]
 mod installer;
 #[cfg(test)]
 mod tests;
+mod transfer;

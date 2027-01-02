@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { pathToFileURL } from "node:url";
 import { msiVersion, signingGroup, requireUnified } from "./config.mjs";
-import { compareSemver, isPrerelease, workspaceVersion } from "./version.mjs";
+import { frozenFile } from "./update-history.mjs";
+import { isPrerelease, workspaceVersion } from "./version.mjs";
 
 // Each platform's files: [bundle directory, file suffix, role]. "update" payloads are listed in the
 // platform's signed appcast; "feed" is the appcast itself, under its fixed name.
@@ -30,46 +31,37 @@ const specifications = {
 };
 export const releasePlatforms = Object.keys(specifications);
 
+function feedAsset([directory, sourceName], track, stable) {
+  const name = track === "unified" && stable ? `unified-${sourceName}` : sourceName;
+  return { directory, extension: sourceName, update: false, feed: true, name, track, sourceName };
+}
+
 export function releaseAssets(platform, version) {
   const track = signingGroup(version);
   msiVersion(version);
   if (!Object.hasOwn(specifications, platform)) throw new Error(`unsupported release platform: ${platform}`);
-  const assets = specifications[platform].map(([directory, suffix, role]) => ({
-    directory, extension: suffix, update: role === "update", feed: role === "feed",
-    name: role === "feed" ? suffix : `Plinth-${version}-${platform}${suffix}`,
-  }));
-  const archMachine = { "linux-x64": "x86_64", "linux-arm64": "aarch64" }[platform];
-  if (archMachine && !isPrerelease(version)) {
-    assets.push({
-      directory: "arch", extension: ".pkg.tar.zst", update: false, feed: false,
-      name: `plinth-${version}-1-${archMachine}.pkg.tar.zst`,
-    });
-  }
-  return assets.map(asset => {
-    const prefix = track === "unified" && asset.feed && !isPrerelease(version) ? "unified-" : "";
-    return { ...asset, track, name: prefix + asset.name, sourceName: asset.name };
+  const stable = !isPrerelease(version);
+  const assets = specifications[platform].map(spec => {
+    const [directory, extension, role] = spec;
+    if (role === "feed") return feedAsset(spec, track, stable);
+    const name = `Plinth-${version}-${platform}${extension}`;
+    return { directory, extension, update: role === "update", feed: false, name, track, sourceName: name };
   });
+  const archMachine = { "linux-x64": "x86_64", "linux-arm64": "aarch64" }[platform];
+  if (archMachine && stable) {
+    const name = `plinth-${version}-1-${archMachine}.pkg.tar.zst`;
+    assets.push({ directory: "arch", extension: ".pkg.tar.zst", update: false, feed: false, name, track, sourceName: name });
+  }
+  return assets;
 }
 
-// The old client still requests the unprefixed 0.0.11 filenames, even for a new target.
-function frozenAsset(platform, version) {
-  if (signingGroup(version) !== "unified" || isPrerelease(version)) return undefined;
-  return releaseAssets(platform, "0.0.11").find(asset => asset.feed);
-}
-
-export function frozenAssets(version) {
-  return releasePlatforms.map(platform => frozenAsset(platform, version)).filter(Boolean);
-}
-
-// The first release carrying the offline-signed 0.1.4 feeds is 0.1.5.
-// Earlier releases must still verify against their original 0.0.11 responses.
-export function carriesMigration(version) {
-  return !isPrerelease(version) && compareSemver(version, "0.1.5") >= 0;
-}
-
-export function frozenFile(name, version) {
-  const directory = carriesMigration(version) ? "legacy-stable/0.1.4" : "legacy-stable";
-  return new URL(`./${directory}/${name}`, import.meta.url);
+// A clients request the original platform filename alongside the prefixed C feed.
+export function frozenAssets(version, platforms = releasePlatforms) {
+  if (signingGroup(version) !== "unified" || isPrerelease(version)) return [];
+  return platforms.map(platform => {
+    const spec = specifications[platform].find(([, , role]) => role === "feed");
+    return feedAsset(spec, "legacy", true);
+  });
 }
 
 export function allReleaseAssets(version) {
@@ -97,8 +89,9 @@ export function collectReleaseAssets({ platform, version, bundle, out }) {
     if (matches.length !== 1 || matches[0] !== spec.sourceName) throw new Error(`expected one ${spec.sourceName} in ${directory}`);
     plan.push({ from: join(directory, spec.sourceName), to: join(out, spec.name) });
   }
-  const frozen = frozenAsset(platform, version);
-  if (frozen) plan.push({ from: frozenFile(frozen.name, version), to: join(out, frozen.name) });
+  for (const { name } of frozenAssets(version, [platform])) {
+    plan.push({ from: frozenFile(name, version), to: join(out, name) });
+  }
   for (const { from, to } of plan) {
     requireFile(from);
     if (existsSync(to)) throw new Error(`release asset already staged: ${to}`);

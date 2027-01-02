@@ -430,6 +430,42 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
 }
 
 #[test]
+fn update_check_retries_only_within_the_selected_channel() {
+    use plinth_config::UpdateChannel::{Beta, Stable};
+
+    let temp = tempfile::tempdir().unwrap();
+    let key = signing_key();
+    let source = |name: &str, version: &str| {
+        let dir = temp.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        let xml = appcast(&[item_xml(
+            version,
+            std::env::consts::ARCH,
+            "https://example.org/app",
+            1,
+            &Base64::encode_string(&[1; 64]),
+        )]);
+        std::fs::write(dir.join(FEED_FILE), sign_feed(&xml, &key)).unwrap();
+        file_url(&dir)
+    };
+    let primary = source("stable", "1.0.0");
+    let backup = source("backup", "1.0.1");
+    let beta = source("beta", "1.1.0-beta.1");
+    let feeds = parse_feeds(&format!(
+        "stable={primary} stable-github={backup} beta={beta} beta-github={beta}"
+    ));
+    let version = |channel| {
+        check_feeds(feeds.exact(channel), &key.verifying_key(), channel)
+            .unwrap()
+            .version
+    };
+    assert_eq!(version(Stable), "1.0.0");
+    std::fs::remove_file(temp.path().join("stable").join(FEED_FILE)).unwrap();
+    assert_eq!(version(Stable), "1.0.1");
+    assert_eq!(version(Beta), "1.1.0-beta.1");
+}
+
+#[test]
 fn update_check_reports_wrong_signer_separately_from_an_invalid_response() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("appcast.xml");
@@ -442,7 +478,7 @@ fn update_check_reports_wrong_signer_separately_from_an_invalid_response() {
         &Base64::encode_string(&[1; 64]),
     )]);
     std::fs::write(&path, sign_feed(&feed, &SigningKey::from_bytes(&[9; 32]))).unwrap();
-    let result = race(
+    let result = check_feeds(
         &[file_url(&path)],
         &key,
         plinth_config::UpdateChannel::Stable,
@@ -467,7 +503,7 @@ fn update_check_does_not_report_latest_for_broken_package_metadata() {
     )]);
     std::fs::write(&path, sign_feed(&feed, &key)).unwrap();
     assert!(matches!(
-        race(
+        check_feeds(
             &[file_url(&path)],
             &key.verifying_key(),
             plinth_config::UpdateChannel::Stable

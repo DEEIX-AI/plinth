@@ -502,13 +502,7 @@ pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
         UpdateState::Failed {
             reason: Some(failure),
             ..
-        } => (
-            t!(
-                "settings-updates-failed-because",
-                reason = failure.message()
-            ),
-            p.text_muted,
-        ),
+        } => (failure.message(), p.text_muted),
         UpdateState::Downloading(version, percent) => (
             t!(
                 "settings-updates-downloading",
@@ -525,6 +519,8 @@ pub(in crate::view) fn update_status(app: &App) -> (String, Color) {
             t!("settings-updates-ready", version = version.as_str()),
             p.accent,
         ),
+        #[cfg(windows)]
+        UpdateState::InstallFailed(error) => (error.message(), p.error),
         UpdateState::PrepareFailed(error) => {
             use crate::plinth::PackageError;
             let text = match error {

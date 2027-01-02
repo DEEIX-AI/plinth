@@ -94,9 +94,9 @@ The read-only **Verify public downloads** job checks GitHub and the active feeds
 
 The publisher verifies objects through the authenticated R2 bucket API before and after conditional writes. Only NoSuchKey permits creation. The website workflow reports a pending public check if a Cloudflare challenge forces it to verify GitHub asset sizes instead. Ordinary HTTP errors still fail.
 
-The local command also checks R2. A redirect to GitHub keeps the website download usable but counts as a missing mirror object. Pass `--skip-r2` when the mirror is disabled. For a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
+The local command also checks R2 and, for versions after 0.1.6, compares each active download-host appcast with its published digest. Allow up to a minute for the feed cache to expire. A redirect to GitHub keeps the website download usable but counts as a missing mirror object. Pass `--skip-r2` when the mirror is disabled. For a proxy, use a Node version supporting `--use-env-proxy` with the intended proxy settings.
 
-To audit the two frozen entries from a newer checkout, run these read-only checks. Both archives predate the source link. Earlier versions have different asset sets and use offline fixtures.
+To audit the two frozen entries from a newer checkout, run these read-only checks. Both archives predate the source link. [Update history](common/update-history.mjs) identifies these tags and the signed Stable responses for each release. Mirror repair rejects both frozen tags even when the checkout version matches. Earlier versions have different asset sets and use offline fixtures.
 
 ```bash
 node release/distribution/verify-published.mjs --tag v0.0.11 --skip-r2
@@ -149,7 +149,9 @@ Plinth follows [Semantic Versioning 2.0.0](https://semver.org/) with root `VERSI
 
 - **Core versions**: `0.0.x` during early incubation, `0.x.y` before `1.0.0`, `1.x.y` for stable API/UX lines.
 - **Prereleases**: `X.Y.Z-alpha.N`, `X.Y.Z-beta.N`, or `X.Y.Z-rc.N` with a trailing positive integer (`N >= 1`), e.g. `0.1.0-beta.1` -> `0.1.0-beta.2` -> `0.1.0`. Windows MSI maps the trailing integer to its 4th numeric field (`major.minor.patch.N`).
-- **Update feeds**:
+- **Update feeds**. Before shipping the first version after 0.1.6, serve all six platform feeds at both `https://dl.plinthwrite.com/stable/` and `https://dl.plinthwrite.com/beta/`. Compare the exact response bytes with the respective GitHub sources below after cache expiry. The Stable route uses the unprefixed filename on the download host and the **unified** filename on GitHub. Never serve a frozen A response on this route.
+  - Windows and Linux check the download host first, then GitHub on failure. macOS checks both sources in parallel before passing a verified URL to Sparkle. New signed enclosures use the existing versioned download routes. The download service redirects to GitHub when R2 cannot serve the package. Windows and Linux can also retry a transport failure directly from GitHub. All routes require the same signed package.
+  - If the download service is unavailable, restore the versioned routes first. Older clients and Sparkle rely on the signed enclosure URL. Keep both original GitHub feed sources available.
   - **Stable** clients with key C use `releases/latest/download/unified-appcast-*.xml`. Preserve the signed A responses under the original unprefixed names. Build one set of installers with C.
   - **Beta** clients with key C use `update-channels-c/beta/appcast-*.xml` on raw.githubusercontent.com. Keep B’s `update-channels/beta` branch and the frozen `releases/download/beta` assets separate. Only the highest eligible version owns C’s Beta feeds.
 

@@ -2,6 +2,7 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { usesDownloadMirror } from "./update-history.mjs";
 import { isPrerelease, parseSemver, workspaceVersion } from "./version.mjs";
 
 // A and B describe archived releases. Only C is available to new builds.
@@ -49,22 +50,32 @@ export const PUBLIC_REPOSITORY = "DEEIX-AI/plinth";
 export const MIRROR_BASE = "https://dl.plinthwrite.com";
 const releases = `https://github.com/${PUBLIC_REPOSITORY}/releases`;
 
-// Stable uses GitHub latest. Beta readers keep their signing group's branch.
-export const UPDATE_CHANNELS_BRANCH = "update-channels";
+// Only the active Beta branch accepts writes. Old clients still read the frozen branch or tag.
+export const ACTIVE_BETA_BRANCH = "update-channels-c";
+const FROZEN_BETA_BRANCH = "update-channels";
 export const STABLE_CHANNEL_BASE = `${releases}/latest/download`;
-export const betaBranch = version => signingGroup(version) === "unified" ? "update-channels-c" : UPDATE_CHANNELS_BRANCH;
+export const betaBranch = version => signingGroup(version) === "unified" ? ACTIVE_BETA_BRANCH : FROZEN_BETA_BRANCH;
+export const betaBaseAt = ref => `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${ref}/beta`;
+export const FROZEN_BETA_BASE = betaBaseAt(FROZEN_BETA_BRANCH);
+
 // Historical addresses describe installed clients. An identical verification key
 // cannot redirect a client that still polls a retired repository.
 const stableBase = version => /^0\.0\.[1-5]$/.test(version)
   ? "https://github.com/Loosand/plinth/releases/latest/download" : STABLE_CHANNEL_BASE;
 export const betaBase = version => ["0.0.8", "0.1.0-beta.2"].includes(version)
-  ? `${releases}/download/beta` : `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${betaBranch(version)}/beta`;
-export const BETA_CHANNEL_BASE = `https://raw.githubusercontent.com/${PUBLIC_REPOSITORY}/${UPDATE_CHANNELS_BRANCH}/beta`;
+  ? `${releases}/download/beta` : betaBaseAt(betaBranch(version));
 export const channelOf = (version) => isPrerelease(version) ? "beta" : "stable";
-export const channelBase = (version) => isPrerelease(version) ? betaBase(version) : stableBase(version);
+export const channelBase = version => usesDownloadMirror(version)
+  ? `${MIRROR_BASE}/${channelOf(version)}`
+  : isPrerelease(version) ? betaBase(version) : stableBase(version);
 
 export function updateChannels(version) {
   const track = signingGroup(version);
+  if (usesDownloadMirror(version)) {
+    const stable = `stable=${MIRROR_BASE}/stable stable-github=${STABLE_CHANNEL_BASE}/unified-{feed}`;
+    const beta = `beta=${MIRROR_BASE}/beta beta-github=${betaBaseAt(ACTIVE_BETA_BRANCH)}`;
+    return isPrerelease(version) ? `${beta} ${stable}` : `${stable} ${beta}`;
+  }
   const stable = `stable=${stableBase(version)}${track === "unified" ? "/unified-{feed}" : ""}`;
   if (track === "legacy" && !isPrerelease(version) && version !== "0.0.8") return stable;
   const beta = `beta=${betaBase(version)}`;
@@ -72,6 +83,12 @@ export function updateChannels(version) {
 }
 
 export const releaseAssetUrl = (version, name) => `${releases}/download/${encodeURIComponent(`v${version}`)}/${encodeURIComponent(name)}`;
+
+// Only the appcast enclosure changes. GitHub metadata, source links and mirror
+// recovery still refer to the original release asset.
+export const updateAssetUrl = (version, name) => usesDownloadMirror(version)
+  ? `${MIRROR_BASE}/v${encodeURIComponent(version)}/${encodeURIComponent(name)}`
+  : releaseAssetUrl(version, name);
 
 function releaseConfig({ version, thumbprint }) {
   requireUnified(version);
@@ -88,7 +105,7 @@ export function verifyBuild({ version, bytes, arch }) {
   requireUnified(version);
   const channels = updateChannels(version);
   if (!arch) {
-    const obsolete = [pinnedKeys.legacy, pinnedKeys.current, BETA_CHANNEL_BASE, "current-{feed}", "stable-legacy="];
+    const obsolete = [pinnedKeys.legacy, pinnedKeys.current, FROZEN_BETA_BASE, "current-{feed}", "stable-legacy="];
     if (!bytes.includes(channels) || !bytes.includes(pinnedKeys.unified) || obsolete.some(value => bytes.includes(value))) {
       throw new Error("Unexpected update configuration in packaged executable");
     }
@@ -98,7 +115,7 @@ export function verifyBuild({ version, bytes, arch }) {
   const file = `appcast-macos-${arch}.xml`;
   const feeds = channels.split(" ").map(pair => {
     const [name, base] = pair.split("=");
-    return { beta: name === "beta", url: base.includes("{feed}") ? base.replace("{feed}", file) : `${base}/${file}` };
+    return { beta: name === "beta" || name === "beta-github", url: base.includes("{feed}") ? base.replace("{feed}", file) : `${base}/${file}` };
   });
   const plist = JSON.parse(bytes);
   const expected = {
