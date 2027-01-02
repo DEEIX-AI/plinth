@@ -1142,14 +1142,19 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     }
 
     assert!(!app.tab_strip_shown());
-    assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
+    let height = if cfg!(windows) {
+        34.
+    } else {
+        crate::theme::TOP_BAR_END
+    };
+    assert_eq!(app.layout.card.y, height);
     assert_eq!(app.layout.top_bar.y, 0.0);
     assert!((app.layout.top_bar.bottom() - app.layout.card.y).abs() <= 0.5);
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
 
     let center_y = |r: Rect| r.y + r.h * 0.5;
     let cy = center_y(app.layout.controls);
-    assert!((cy - 20.0).abs() <= 0.5, "controls center y={cy}");
+    assert!((cy - height * 0.5).abs() <= 0.5, "controls center y={cy}");
     assert!((center_y(app.layout.app_menu_button) - cy).abs() <= 0.5);
     assert!((center_y(app.layout.sidebar_button) - cy).abs() <= 0.5);
     assert!((center_y(app.layout.doc_actions) - cy).abs() <= 0.5);
@@ -1172,7 +1177,10 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     app.use_theme_tabs(plinth_config::TabStyle::Joined);
     app.relayout();
     paint(&mut app);
-    assert_eq!(app.layout.card.y, crate::theme::OUTER_TAB_BAR_END);
+    assert_eq!(
+        app.layout.card.y,
+        height.min(crate::theme::OUTER_TAB_BAR_END)
+    );
     assert_eq!(app.layout.controls.y, single_controls.y);
     assert_eq!(app.layout.controls.h, single_controls.h);
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);
@@ -1181,7 +1189,7 @@ fn windows_custom_title_bar_aligns_controls_above_writing_card() {
     app.use_theme_tabs(plinth_config::TabStyle::Pill);
     app.relayout();
     paint(&mut app);
-    assert_eq!(app.layout.card.y, crate::theme::TOP_BAR_END);
+    assert_eq!(app.layout.card.y, height);
     assert_eq!(app.layout.controls.y, single_controls.y);
     assert_eq!(app.layout.controls.h, single_controls.h);
     assert!((app.layout.controls.right() - app.layout.card.right()).abs() <= 0.5);

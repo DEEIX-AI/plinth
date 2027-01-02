@@ -182,6 +182,27 @@ pub fn close(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Colo
     ui(frame, UiIcon::X, (cx, cy), size * 1.3, color, clip);
 }
 
+/// 窗口关闭图标与最大化方框共用边长和线宽，不受通用图标的内部留白影响。
+#[cfg(windows)]
+pub fn window_close(
+    frame: &mut Frame<'_>,
+    (cx, cy): (f32, f32),
+    size: f32,
+    color: Color,
+    clip: Rect,
+) {
+    let h = size * 0.5;
+    frame.stroke_snapped(
+        &[
+            Stroke::Line(cx - h, cy - h, cx + h, cy + h),
+            Stroke::Line(cx - h, cy + h, cx + h, cy - h),
+        ],
+        STROKE,
+        color,
+        clip,
+    );
+}
+
 /// 绘制窗口的最小化图标：一条横线，`size` 是线长。
 pub fn minimize(frame: &mut Frame<'_>, (cx, cy): (f32, f32), size: f32, color: Color, clip: Rect) {
     let h = size / 2.0;

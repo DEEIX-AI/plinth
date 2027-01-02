@@ -126,7 +126,7 @@ impl App {
             );
             return;
         }
-        let top = ISLAND_MARGIN + (TOP_BAR - BUTTON) / 2.0;
+        let top = l.sidebar_button.y;
         let right = if right_shown <= 0.0 && l.card.w > 0.0 && l.card.right() < l.window.right() {
             l.card.right()
         } else {
@@ -138,6 +138,11 @@ impl App {
         if l.tabs.right() > end {
             l.tabs.w = (end - l.tabs.x).max(0.0);
         }
+    }
+
+    /// 顶边缩放热区不能盖住紧凑标题栏的按钮。
+    pub(in crate::app) fn top_resize_edge(&self) -> f32 {
+        RESIZE_EDGE.min(self.layout.controls.y)
     }
 
     /// 每个窗口按钮的位置。
@@ -183,7 +188,7 @@ impl App {
             }
         }
         let (left, right) = (x < RESIZE_EDGE, x >= w.right() - RESIZE_EDGE);
-        let (top, bottom) = (y < RESIZE_EDGE, y >= w.bottom() - RESIZE_EDGE);
+        let (top, bottom) = (y < self.top_resize_edge(), y >= w.bottom() - RESIZE_EDGE);
         Some(match (top, bottom, left, right) {
             (true, _, true, _) => ResizeDirection::NorthWest,
             (true, _, _, true) => ResizeDirection::NorthEast,
