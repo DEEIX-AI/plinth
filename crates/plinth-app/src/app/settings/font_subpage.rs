@@ -768,14 +768,8 @@ impl App {
         if let Some(renderer) = self.frame.renderer.as_mut() {
             renderer.clear_preview_fonts();
         }
-        // 搜索期间字体页暂存于 search_origin。完成通知也要解除暂存页面的刷新状态。
         let visible = self.settings.font_subpage().is_some();
-        let Some(super::ActiveSubpage::Font(sub)) = self
-            .settings
-            .subpage
-            .as_mut()
-            .or_else(|| self.settings.search_origin.as_mut()?.subpage.as_mut())
-        else {
+        let Some(sub) = self.settings.font_subpage_for_refresh() else {
             return;
         };
         sub.rebuild_profiles(&self.link.shared.font_library.borrow().tag_edits);

@@ -3,6 +3,14 @@
 use super::*;
 use crate::layout::{Modules, Section};
 
+/// 详情页随搜索起点暂存，避免隐藏的输入框继续接收按键。
+#[derive(Debug)]
+pub(super) struct SearchOrigin {
+    selected: Setting,
+    scroll: f32,
+    subpage: Option<ActiveSubpage>,
+}
+
 /// 只保留当前查询的匹配顺序。布局可在自己的副本上过滤依赖控件状态的项。
 #[derive(Debug)]
 pub(super) struct SearchResults {
@@ -13,6 +21,45 @@ pub(super) struct SearchResults {
 }
 
 impl SettingsState {
+    fn show_search_results(&mut self) {
+        // 连续修改查询或没有结果时，取消搜索仍要回到第一次输入前的位置。
+        if self.search_origin.is_none() {
+            self.search_origin = Some(Box::new(SearchOrigin {
+                selected: self.selected,
+                scroll: self.scroll,
+                subpage: self.subpage.take(),
+            }));
+        }
+        self.scroll = 0.0;
+    }
+
+    fn restore_search_origin(&mut self) -> bool {
+        let Some(origin) = self.search_origin.take() else {
+            return false;
+        };
+        self.selected = origin.selected;
+        self.scroll = origin.scroll;
+        self.subpage = origin.subpage;
+        true
+    }
+
+    pub(super) fn take_subpage_for_cleanup(&mut self) -> Option<ActiveSubpage> {
+        let suspended = self.search_origin.take().and_then(|origin| origin.subpage);
+        self.subpage.take().or(suspended)
+    }
+
+    /// 扫描可能在搜索期间完成，暂存的字体页也要结束刷新。
+    pub(super) fn font_subpage_for_refresh(&mut self) -> Option<&mut FontSubpageState> {
+        let page = self
+            .subpage
+            .as_mut()
+            .or_else(|| self.search_origin.as_mut()?.subpage.as_mut());
+        match page {
+            Some(ActiveSubpage::Font(sub)) => Some(sub),
+            _ => None,
+        }
+    }
+
     pub(super) fn search_sections(&self, modules: Modules) -> Vec<(SettingsPage, Section)> {
         let query = self.search.text().trim();
         let locale = plinth_i18n::locale_rev();
@@ -83,43 +130,35 @@ impl App {
         self.request_redraw();
     }
 
-    /// 只在第一次输入时记住来处，连续改词和无结果都不覆盖它。
     pub(in crate::app) fn settings_search_changed(&mut self) {
         self.clear_writing_preview();
         self.settings.keyboard = false;
         if self.settings_searching() {
-            if self.settings.search_origin.is_none() {
-                self.settings.search_origin = Some(Box::new(SearchOrigin {
-                    selected: self.settings.selected,
-                    scroll: self.settings.scroll,
-                    subpage: self.settings.subpage.take(),
-                }));
-            }
-            self.settings.scroll = 0.0;
+            self.settings.show_search_results();
             if let Some(&first) = self.settings_items().first() {
                 self.settings.selected = first;
             }
-        } else if let Some(origin) = self.settings.search_origin.take() {
-            let SearchOrigin {
-                selected,
-                scroll,
-                subpage,
-            } = *origin;
-            self.settings.subpage = subpage;
-            // 详情页的选中项不在一级列表中，保留其草稿和位置。
-            if self.settings.subpage.is_some() || self.settings_items().contains(&selected) {
-                self.settings.selected = selected;
-                self.settings.scroll = scroll.min(self.settings_scroll_area().1);
-            } else {
-                self.settings.selected = self
-                    .settings_items()
+        } else if self.settings.restore_search_origin() {
+            self.validate_restored_settings_location();
+        }
+        self.request_redraw();
+    }
+
+    fn validate_restored_settings_location(&mut self) {
+        // 详情页的选中项不在一级列表中。一级设置在搜索期间可能已被隐藏。
+        if self.settings.subpage.is_none() {
+            let selected = self.settings.selected;
+            let items = self.settings_items();
+            if !items.contains(&selected) {
+                self.settings.selected = items
                     .into_iter()
                     .find(|s| s.page() == selected.page())
                     .unwrap_or_default();
                 self.settings.scroll = 0.0;
+                return;
             }
         }
-        self.request_redraw();
+        self.settings.scroll = self.settings.scroll.min(self.settings_scroll_area().1);
     }
 
     /// Esc 和清除按钮都回到搜索起点。退格删完时仍允许接着输入。
