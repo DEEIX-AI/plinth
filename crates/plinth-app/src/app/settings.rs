@@ -42,60 +42,6 @@ pub(crate) use store::Store;
 pub use subpages::ActiveSubpage;
 pub use theme_studio::{ThemeStudioPart, ThemeStudioState};
 
-/// Update-check, update-state, and update-channel events routed through [`UserEvent`].
-#[derive(Debug)]
-pub enum UpdateEvent {
-    /// macOS application menu requested a manual update check.
-    #[cfg(target_os = "macos")]
-    CheckForUpdates,
-    /// User confirmed switching the update channel.
-    ConfirmChannel(plinth_config::UpdateChannel),
-    /// macOS detected a release rollback that requires manual installation.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    ManualPrompt(String),
-    /// Open the official releases page for manual download.
-    #[cfg_attr(
-        not(target_os = "macos"),
-        allow(dead_code, reason = "called only on macOS")
-    )]
-    OpenReleases,
-}
-
-impl From<UpdateEvent> for UserEvent {
-    fn from(event: UpdateEvent) -> Self {
-        Self::Update(event)
-    }
-}
-
-impl App {
-    pub(in crate::app) fn handle_update_event(&mut self, event: UpdateEvent) {
-        match event {
-            #[cfg(target_os = "macos")]
-            UpdateEvent::CheckForUpdates => self.check_updates_from_menu(),
-            UpdateEvent::ConfirmChannel(channel) => self.apply_update_channel(channel),
-            UpdateEvent::ManualPrompt(version) => {
-                self.show_action_confirm(
-                    &t!("settings-update-manual-rollback-title", version = version),
-                    t!("settings-update-manual-rollback-detail"),
-                    t!("settings-update-manual-rollback-btn"),
-                    |ok| ok.then_some(UserEvent::Update(UpdateEvent::OpenReleases)),
-                );
-            }
-            UpdateEvent::OpenReleases => {
-                if let Err(e) = crate::system::open_url(crate::release_notes::RELEASES) {
-                    self.flash(t!(
-                        "preview-markdown-link-open-failed",
-                        error = e.to_string()
-                    ));
-                }
-            }
-        }
-    }
-}
-
 use plinth_i18n::t;
 
 use super::input::context_menu::{MenuTarget, menu_below};
@@ -1102,22 +1048,6 @@ impl App {
             sidebar_vibrancy: self.sidebar_vibrancy_on(),
             extensions: self.extensions_enabled(),
             updates: self.updates_supported(),
-            update_channels: self.update_channels_switchable(),
-        }
-    }
-
-    fn update_channels_switchable(&self) -> bool {
-        #[cfg(target_os = "macos")]
-        {
-            crate::macos::has_both_update_channels()
-        }
-        #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-        {
-            crate::updates::has_both_channels()
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            false
         }
     }
 
@@ -1309,78 +1239,11 @@ impl App {
         )
     }
 
-    /// 返回当前生效的更新通道：优先使用 `config.update_channel`，未配置时按构建版本推断。
-    pub(crate) fn effective_update_channel(&self) -> plinth_config::UpdateChannel {
-        #[cfg(target_os = "macos")]
-        if let Some(channel) = crate::macos::locked_update_channel() {
-            return channel;
-        }
-        self.config
-            .effective_update_channel(plinth_version::VERSION)
-    }
-
-    /// 检查期间也可能关闭自动检查或切换通道，设置页和配置文件使用相同的撤销规则。
     pub(crate) fn sync_update_settings(&self) {
-        let channel = self
-            .config
-            .effective_update_channel(plinth_version::VERSION);
-        let automatic = self.config.update_auto_check != Some(false);
         #[cfg(target_os = "macos")]
-        crate::macos::configure_updates(channel, automatic);
+        crate::macos::configure_updates(self.config.update_auto_check != Some(false));
         #[cfg(all(not(target_os = "macos"), not(target_arch = "wasm32")))]
-        crate::updates::configure(channel, automatic);
-        #[cfg(target_arch = "wasm32")]
-        let _ = (channel, automatic);
-    }
-
-    fn can_change_update_channel(&mut self, choice: plinth_config::UpdateChannel) -> bool {
-        if self.effective_update_channel() == choice {
-            return false;
-        }
-        if self.link.shared.restart_after_update.get()
-            || matches!(
-                *self.link.shared.update_state.borrow(),
-                crate::plinth::UpdateState::Ready(_)
-            ) && cfg!(target_os = "macos")
-        {
-            self.flash(t!("settings-update-channel-ready"));
-            return false;
-        }
-        #[cfg(target_os = "macos")]
-        if crate::macos::locked_update_channel().is_some() {
-            self.flash(t!("settings-update-channel-busy"));
-            return false;
-        }
-        true
-    }
-
-    /// 切换应用内更新通道（稳定版 / 测试版）：从测试版切回稳定版且有窗口时先明确提示本地笔记与设置将完整保留。
-    pub(crate) fn set_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
-        if !self.can_change_update_channel(choice) {
-            return;
-        }
-        if let Some((title, detail, button)) =
-            update_channel_switch_confirmation(self.effective_update_channel(), choice)
-            && self.window.handle.is_some()
-        {
-            self.show_action_confirm(title, detail, button, move |ok| {
-                ok.then_some(UserEvent::Update(UpdateEvent::ConfirmChannel(choice)))
-            });
-            return;
-        }
-        self.apply_update_channel(choice);
-    }
-
-    /// 实际应用更新通道变更并写回配置。
-    pub(in crate::app) fn apply_update_channel(&mut self, choice: plinth_config::UpdateChannel) {
-        if !self.can_change_update_channel(choice) {
-            return;
-        }
-        self.config.update_channel = Some(choice);
-        *self.link.shared.update.borrow_mut() = None;
-        self.sync_update_settings();
-        self.save_config();
-        self.request_redraw();
+        crate::updates::configure(self.config.update_auto_check != Some(false));
     }
 
     /// 将值 `setting`（版本号或当前同步状态概览）复制到剪贴板，并在状态栏提示。
@@ -1461,112 +1324,6 @@ impl App {
     }
 }
 
-/// 仅在从 Beta 切回 Stable 时返回确认框文案（标题、详情、确认按钮），其余切换无需确认。
-fn update_channel_switch_confirmation(
-    current: plinth_config::UpdateChannel,
-    next: plinth_config::UpdateChannel,
-) -> Option<(&'static str, &'static str, &'static str)> {
-    (current == plinth_config::UpdateChannel::Beta && next == plinth_config::UpdateChannel::Stable)
-        .then(|| {
-            (
-                t!("settings-update-channel-stable-confirm"),
-                t!("settings-update-channel-stable-confirm-detail"),
-                t!("settings-update-channel-stable-confirm-btn"),
-            )
-        })
-}
-
-#[cfg(test)]
-mod update_channel_tests {
-    use super::*;
-    use plinth_config::UpdateChannel;
-
-    #[test]
-    fn beta_to_stable_requires_confirmation_copy_while_other_transitions_do_not() {
-        let (title, detail, button) =
-            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Stable)
-                .expect("Beta -> Stable should require confirmation");
-        assert!(!title.trim().is_empty());
-        assert!(!detail.trim().is_empty());
-        assert!(!button.trim().is_empty());
-        assert_eq!(
-            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Beta),
-            None
-        );
-        assert_eq!(
-            update_channel_switch_confirmation(UpdateChannel::Stable, UpdateChannel::Stable),
-            None
-        );
-        assert_eq!(
-            update_channel_switch_confirmation(UpdateChannel::Beta, UpdateChannel::Beta),
-            None
-        );
-    }
-
-    #[test]
-    fn a_channel_confirmation_cannot_replace_an_update_during_restart() {
-        let mut app = App::new(
-            plinth_editor::Editor::default(),
-            None,
-            crate::bench::Bench::off(),
-            plinth_config::Config::default(),
-        );
-        app.config.update_channel = Some(UpdateChannel::Beta);
-        *app.link.shared.update_state.borrow_mut() =
-            crate::plinth::UpdateState::Ready("0.1.1".into());
-        *app.link.shared.update.borrow_mut() = Some("0.1.1".into());
-        app.link.shared.restart_after_update.set(true);
-        app.apply_update_channel(UpdateChannel::Stable);
-        assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
-        assert_eq!(app.link.shared.update.borrow().as_deref(), Some("0.1.1"));
-    }
-
-    #[test]
-    fn headless_set_update_channel_switches_from_beta_to_stable() {
-        let mut app = App::new(
-            plinth_editor::Editor::default(),
-            None,
-            crate::bench::Bench::off(),
-            plinth_config::Config::default(),
-        );
-        // 预发布构建默认使用 Beta。选择当前通道不应把推断值写成用户偏好。
-        let default = UpdateChannel::for_version(plinth_version::VERSION);
-        assert_eq!(app.effective_update_channel(), default);
-        app.set_update_channel(default);
-        assert_eq!(app.config.update_channel, None);
-
-        // 明确从稳定通道开始，确保两种构建都会实际切换两次。
-        app.config.update_channel = Some(UpdateChannel::Stable);
-        assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
-        app.set_update_channel(UpdateChannel::Beta);
-        assert_eq!(app.config.update_channel, Some(UpdateChannel::Beta));
-        assert_eq!(app.effective_update_channel(), UpdateChannel::Beta);
-
-        app.set_update_channel(UpdateChannel::Stable);
-        assert_eq!(app.config.update_channel, Some(UpdateChannel::Stable));
-        assert_eq!(app.effective_update_channel(), UpdateChannel::Stable);
-    }
-
-    #[test]
-    fn manual_rollback_prompt_uses_non_destructive_primary_button() {
-        let mut app = App::new(
-            plinth_editor::Editor::default(),
-            None,
-            crate::bench::Bench::off(),
-            plinth_config::Config::default(),
-        );
-        app.handle_event(UserEvent::Update(UpdateEvent::ManualPrompt(
-            "0.0.11".into(),
-        )));
-        let alert = app
-            .overlays
-            .alert
-            .as_ref()
-            .expect("manual rollback prompt should open in-app alert");
-        assert!(!alert.buttons[0].destructive);
-    }
-}
-
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod update_failure_tests {
     use super::*;
@@ -1641,7 +1398,7 @@ mod update_failure_tests {
         let mut app = Plinth::new(None, None);
         let id = app.add_detached(window());
         let editor = app.app(id);
-        editor.show_action_confirm("unsaved", "draft", "save", |_| None);
+        editor.show_confirm("unsaved", "draft", "discard", |_| None);
         app.apply_update_state(UpdateState::check_failed(Failure::Network, Some(id)));
         let editor = app.app(id);
         assert_eq!(editor.overlays.alert.as_ref().unwrap().message, "unsaved");

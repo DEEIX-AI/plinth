@@ -285,7 +285,6 @@ fn round_trips_through_json() {
         markdown_drop_file_action: Some(DropFileAction::InsertLink),
         update_auto_check: Some(false),
         telemetry_enabled: Some(false),
-        update_channel: Some(UpdateChannel::Beta),
         confirm_drag_and_drop: Some(false),
         compact_folders: Some(false),
         preview_on_click: Some(true),
@@ -665,7 +664,6 @@ fn schema_leaves_conditional_defaults_unset() {
         "editor.openFolderInNewWindow",
         "editor.restoreFolder",
         "editor.saveOnSwitch",
-        "update.channel",
         "export.pdfPageSize",
         "export.pdfIncludeOutline",
         "export.pdfHeaderFooter",
@@ -760,6 +758,24 @@ fn legacy_agent_settings_are_inert_and_preserved_on_save() {
         assert_eq!(saved.as_object().unwrap().get(k), Some(v));
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn legacy_update_channel_is_ignored_without_resetting_auto_check() {
+    let (config, problems) = Config::parse(r#"{"update":{"channel":"beta","autoCheck":false}}"#);
+    assert!(problems.is_empty());
+    assert_eq!(
+        config,
+        Config {
+            update_auto_check: Some(false),
+            ..Config::default()
+        }
+    );
+    assert!(
+        config_schema_entries()
+            .iter()
+            .any(|e| e.path == "update.channel" && e.deprecated)
+    );
 }
 
 #[test]

@@ -961,10 +961,12 @@ impl Config {
     /// `update` 一节。
     const UPDATE: &[Field<Self>] = &[
         bool_field!("autoCheck", update_auto_check),
-        enum_field!("channel", update_channel, UpdateChannel, |name| t!(
-            "config-update-channel-invalid",
-            name = name
-        )),
+        // 旧配置可能保存过更新通道，忽略它并避免启动时报告未知设置。
+        Field {
+            key: "channel",
+            read: |_, _, _, _| {},
+            write: |_| None,
+        },
     ];
 
     /// `terminal` 一节。

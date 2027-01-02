@@ -9,6 +9,7 @@
 - Use the KDE Plasma global menu to control the active Plinth window.
 
 ### ⚡ Optimization
+- Updates follow the installed build. The channel selector has been removed from Settings. Stable builds only receive stable updates. To try a beta, install it from GitHub Releases.
 
 - Reopening a workspace restores expanded folders, sidebar views, link and tag filters, and your reading position in open notes.
 - The default text column is narrower, with more space around it. Settings, sidebars and extension panels now share the same control styles.

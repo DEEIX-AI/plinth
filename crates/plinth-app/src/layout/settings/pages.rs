@@ -42,7 +42,6 @@ pub struct Modules {
     pub sidebar_vibrancy: bool,
     pub extensions: bool,
     pub updates: bool,
-    pub update_channels: bool,
 }
 
 /// 一页中的一组设置项，共用一块底色，可以带标题。
@@ -174,7 +173,6 @@ impl SettingsPage {
             for section in &mut sections {
                 section.items.retain(|setting| match setting {
                     Setting::CheckUpdates => modules.updates,
-                    Setting::UpdateChannel => modules.updates && modules.update_channels,
                     Setting::ExtensionsDirectory | Setting::ExtensionsReload => modules.extensions,
                     _ => true,
                 });
@@ -341,7 +339,6 @@ fn general_sections(macos: bool) -> Vec<Section> {
             t!("settings-section-updates"),
             vec![
                 Setting::CheckUpdates,
-                Setting::UpdateChannel,
                 Setting::Updates,
                 Setting::NetworkProxy,
             ],
@@ -1024,38 +1021,6 @@ mod tests {
                 assert!(!appearance.contains(&setting));
             }
         }
-    }
-
-    #[test]
-    fn update_channel_setting_is_hidden_in_single_channel_builds() {
-        let mut modules = Modules {
-            terminal: false,
-            theme_tools: false,
-            theme_colorways: [None, None],
-            theme_rhythms: false,
-            theme_groups: [None; 8],
-            editable_theme: false,
-            sidebar_vibrancy: false,
-            extensions: false,
-            updates: true,
-            update_channels: false,
-        };
-        let hidden: Vec<Setting> = SettingsPage::General
-            .visible_sections(modules)
-            .into_iter()
-            .flat_map(|s| s.items)
-            .collect();
-        assert!(!hidden.contains(&Setting::UpdateChannel));
-        assert!(!Setting::all(modules).contains(&Setting::UpdateChannel));
-
-        modules.update_channels = true;
-        let shown: Vec<Setting> = SettingsPage::General
-            .visible_sections(modules)
-            .into_iter()
-            .flat_map(|s| s.items)
-            .collect();
-        assert!(shown.contains(&Setting::UpdateChannel));
-        assert!(Setting::all(modules).contains(&Setting::UpdateChannel));
     }
 }
 

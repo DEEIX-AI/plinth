@@ -1,12 +1,12 @@
 //! 应用内更新：由 Sparkle 下载、验证并在退出时替换应用，手动检查沿用原生窗口。
 //!
 //! 主程序不链接 Sparkle：从 `Contents/Frameworks/Sparkle.framework` 加载；没有框架（例如
-//! `cargo run`）、`Info.plist` 里没有更新通道（`PlinthUpdateFeeds`）时不启用。检查由应用自己安排
+//! `cargo run`）、`Info.plist` 里缺少当前版本对应的更新源时不启用。检查由应用自己安排
 //! （启动后 [`FIRST_CHECK`] 秒、之后每 [`CHECK_INTERVAL`] 秒）；后台检查找到新版本时不显示窗口，
 //! 准备完成后由 `install_on_quit` 提供立即重启入口。
 
 use std::cell::{Cell, RefCell};
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering as AtomicOrdering};
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 
 use block2::{Block, RcBlock};
@@ -14,13 +14,11 @@ use ed25519_dalek::VerifyingKey;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, AnyProtocol, Bool, ClassBuilder, Sel};
 use objc2::{class, msg_send, sel};
-use plinth_config::UpdateChannel;
 
 use super::files::{ns_string, rust_string};
 use crate::plinth::{UpdateState, WindowKey};
 use crate::update_feed::{
-    is_core_downgrade, offer_update, public_key, remember_failure, resolve_available_channel,
-    verify_appcast,
+    UpdateChannel, offer_update, public_key, remember_failure, verify_appcast,
 };
 use crate::web::Failure;
 
@@ -30,7 +28,7 @@ const FIRST_CHECK: f64 = 5.0;
 ///
 /// 由计时器按该间隔重复触发（`NSTimer` 的 `scheduledTimerWithTimeInterval:`）。
 const CHECK_INTERVAL: f64 = 86_400.0;
-/// 请求一个通道的 appcast 的等待上限（秒）；超时的通道按没有回应处理。
+/// 单个更新源的请求时限（秒）。
 const FEED_TIMEOUT: f64 = 15.0;
 
 /// 启用后的更新器。
@@ -39,17 +37,13 @@ struct Updater {
     controller: Retained<AnyObject>,
     /// 既是更新器又是用户界面的委托；Sparkle 只是弱引用它，因此由本结构持有。
     delegate: Retained<AnyObject>,
-    /// 稳定版通道的 appcast 地址，顺序同 `Info.plist`。
-    stable_feeds: Vec<String>,
-    /// 测试版通道的 appcast 地址，顺序同 `Info.plist` 中的 `PlinthUpdateBetaFeeds`。
-    beta_feeds: Vec<String>,
-    /// 当前选择的发布通道。
-    channel: UpdateChannel,
+    /// 当前安装版本的更新源，顺序同 `Info.plist`。
+    feeds: Vec<String>,
     /// `Info.plist` 中 `SUPublicEDKey` 解析出的公钥。
     bundle_key: VerifyingKey,
-    /// 上一次比出来的通道；还没比过或切换通道后用当前通道列表的第一个。
+    /// 最近通过验证的更新源，首次检查前使用列表中的第一个。
     feed: Option<String>,
-    /// 仅在本次 Sparkle 会话选择「稍后提醒」后保留，切换通道即作废。
+    /// 仅在本次 Sparkle 会话选择「稍后提醒」后保留。
     remind_later: Option<String>,
     /// Sparkle 已安排正常退出时安装。只有它给出的这个回调能要求立即重启。
     ready: Option<(String, RcBlock<dyn Fn()>)>,
@@ -57,7 +51,7 @@ struct Updater {
 }
 
 struct Preflight {
-    /// 复用回调令牌，切回原通道时也不能接受旧请求。
+    /// 避免已取消的预检覆盖新请求。
     id: u64,
     /// 发起手动检查的窗口。自动检查合并进来时不能抹掉它。
     requester: Option<WindowKey>,
@@ -81,23 +75,6 @@ impl Updater {
             self.ready.is_none() && can_check.as_bool()
         }
     }
-
-    fn resolved_channel(&self) -> Option<UpdateChannel> {
-        resolve_available_channel(
-            self.channel,
-            crate::update_feed::AvailableChannels {
-                stable: !self.stable_feeds.is_empty(),
-                beta: !self.beta_feeds.is_empty(),
-            },
-        )
-    }
-
-    fn feeds_for(&self, channel: UpdateChannel) -> &[String] {
-        match channel {
-            UpdateChannel::Stable => &self.stable_feeds,
-            UpdateChannel::Beta => &self.beta_feeds,
-        }
-    }
 }
 
 /// 应用交给更新器的回调。
@@ -108,79 +85,28 @@ struct Hooks {
     state: Box<dyn Fn(UpdateState)>,
     /// 到了定时检查的时候：由应用按设置决定要不要调用 [`check`]。
     tick: Box<dyn Fn()>,
-    /// 需要引导用户从发布页手动覆盖安装（跨核心版本退回）。
-    manual: Box<dyn Fn(String)>,
 }
 
 thread_local! {
     static UPDATER: RefCell<Option<Updater>> = const { RefCell::new(None) };
     static HOOKS: RefCell<Option<Hooks>> = const { RefCell::new(None) };
-    static PREFERENCES: Cell<Option<(UpdateChannel, bool)>> = const { Cell::new(None) };
+    static AUTOMATIC: Cell<bool> = const { Cell::new(false) };
 }
 
-const CHANNEL_STABLE: u8 = 0;
-const CHANNEL_BETA: u8 = 1;
-
-/// 当前更新通道的线程安全镜像：Sparkle 的 `compareVersion:toVersion:` 可能在后台线程调用。
-static ACTIVE_CHANNEL: AtomicU8 = AtomicU8::new(CHANNEL_STABLE);
-
-fn store_active_channel(channel: UpdateChannel) {
-    let encoded = match channel {
-        UpdateChannel::Stable => CHANNEL_STABLE,
-        UpdateChannel::Beta => CHANNEL_BETA,
-    };
-    ACTIVE_CHANNEL.store(encoded, AtomicOrdering::Relaxed);
-}
-
-fn active_channel() -> UpdateChannel {
-    match ACTIVE_CHANNEL.load(AtomicOrdering::Relaxed) {
-        CHANNEL_BETA => UpdateChannel::Beta,
-        _ => UpdateChannel::Stable,
-    }
-}
-
-/// 切换应用内更新检查使用的版本通道（稳定版 / 测试版）。
-///
-/// 只能在主线程调用；若尚未初始化更新器，则暂存选择待 [`start`] 读取。
-pub fn configure(channel: UpdateChannel, automatic: bool) {
-    PREFERENCES.set(Some((channel, automatic)));
-    let reset = UPDATER.with_borrow_mut(|updater| {
-        let Some(updater) = updater.as_mut() else {
-            store_active_channel(channel);
-            return false;
-        };
-        if updater.channel == channel {
-            return !automatic
-                && updater
-                    .preflight
-                    .take_if(|p| p.requester.is_none())
-                    .is_some();
-        }
-        if updater.ready.is_some() || updater.session_active() {
-            return false;
-        }
-        updater.preflight = None;
-        updater.channel = channel;
-        updater.remind_later = None;
-        updater.feed = None;
-        if let Some(resolved) = updater.resolved_channel() {
-            store_active_channel(resolved);
-        }
-        true
-    });
-    if reset {
+/// 关闭自动检查时仅取消后台预检，保留手动请求和已安排的安装。
+pub fn configure(automatic: bool) {
+    AUTOMATIC.set(automatic);
+    if !automatic
+        && UPDATER.with_borrow_mut(|updater| {
+            updater
+                .as_mut()
+                .and_then(|u| u.preflight.take_if(|p| p.requester.is_none()))
+                .is_some()
+        })
+    {
         report(UpdateState::Idle);
         notify(None);
     }
-}
-
-/// 当前构建是否同时包含稳定版与测试版两个更新源。
-pub fn has_both_channels() -> bool {
-    UPDATER.with_borrow(|updater| {
-        updater
-            .as_ref()
-            .is_some_and(|u| !u.stable_feeds.is_empty() && !u.beta_feeds.is_empty())
-    })
 }
 
 /// 启用应用内更新，返回是否启用了；已经启用过时什么也不做，返回 `true`。
@@ -190,14 +116,16 @@ pub fn start(
     found: impl Fn(Option<String>) + 'static,
     state: impl Fn(UpdateState) + 'static,
     tick: impl Fn() + 'static,
-    manual: impl Fn(String) + 'static,
 ) -> bool {
     if available() {
         return true;
     }
-    let stable_feeds = plist_feeds("PlinthUpdateFeeds").unwrap_or_default();
-    let beta_feeds = plist_feeds("PlinthUpdateBetaFeeds").unwrap_or_default();
-    if stable_feeds.is_empty() && beta_feeds.is_empty() {
+    let key = match UpdateChannel::installed() {
+        UpdateChannel::Stable => "PlinthUpdateFeeds",
+        UpdateChannel::Beta => "PlinthUpdateBetaFeeds",
+    };
+    let feeds = plist_feeds(key).unwrap_or_default();
+    if feeds.is_empty() {
         return false;
     }
     let Some(bundle_key) = plist_string("SUPublicEDKey").and_then(|s| public_key(&s)) else {
@@ -252,27 +180,11 @@ pub fn start(
         found: Box::new(found),
         state: Box::new(state),
         tick: Box::new(tick),
-        manual: Box::new(manual),
     }));
-    let channel = PREFERENCES
-        .get()
-        .map(|(channel, _)| channel)
-        .unwrap_or_else(|| UpdateChannel::for_version(plinth_version::VERSION));
-    let resolved = resolve_available_channel(
-        channel,
-        crate::update_feed::AvailableChannels {
-            stable: !stable_feeds.is_empty(),
-            beta: !beta_feeds.is_empty(),
-        },
-    )
-    .unwrap_or(channel);
-    store_active_channel(resolved);
     UPDATER.set(Some(Updater {
         controller,
         delegate,
-        stable_feeds,
-        beta_feeds,
-        channel,
+        feeds,
         bundle_key,
         feed: None,
         remind_later: None,
@@ -286,14 +198,6 @@ pub fn start(
 /// 应用内更新是否启用了（菜单里的「检查更新」据此显示）。
 pub fn available() -> bool {
     UPDATER.with_borrow(Option::is_some)
-}
-
-/// Sparkle 接手后不能撤回一个已安排的安装，也不能把当前会话切换到另一条源。
-pub fn locked_channel() -> Option<UpdateChannel> {
-    UPDATER.with_borrow(|u| {
-        let u = u.as_ref()?;
-        (u.ready.is_some() || u.session_active()).then_some(u.channel)
-    })
 }
 
 pub fn can_check() -> bool {
@@ -311,11 +215,14 @@ pub fn restart_for_update(version: &str) -> bool {
     true
 }
 
-/// 检查更新：先同时请求各通道的 appcast，比出来以后交给 Sparkle 或手动退回引导。
+/// 并行验证当前通道的更新源，将首个通过验证的源交给 Sparkle。
 ///
 /// 手动检查在预检失败时通知发起窗口，成功后由 Sparkle 提示。定时检查不弹窗。
 pub fn check(requester: Option<WindowKey>) {
-    if locked_channel().is_some() {
+    if UPDATER.with_borrow(|u| {
+        u.as_ref()
+            .is_some_and(|u| u.ready.is_some() || u.session_active())
+    }) {
         // 将已推迟的原生提示带到前台，不再预检，避免覆盖正在安装的版本。
         if requester.is_some() && can_check() {
             let controller = UPDATER.with_borrow(|u| u.as_ref().map(|u| u.controller.clone()));
@@ -325,31 +232,21 @@ pub fn check(requester: Option<WindowKey>) {
         }
         return;
     }
-    // 会话期间由外部配置指定的通道，最迟在下一次检查前应用。
-    if let Some((channel, automatic)) = PREFERENCES.get() {
-        configure(channel, automatic);
-    }
     let start = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
         if let Some(pending) = &mut updater.preflight {
             pending.requester = requester.or(pending.requester);
             return None;
         }
-        let resolved = updater.resolved_channel()?;
-        let feeds = updater.feeds_for(resolved).to_vec();
-        if feeds.is_empty() {
-            return None;
-        }
         let id = RACE_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
         updater.preflight = Some(Preflight { id, requester });
-        store_active_channel(resolved);
         let delegate = Retained::as_ptr(&updater.delegate) as usize;
-        Some((feeds, resolved, updater.bundle_key, delegate, id))
+        Some((updater.feeds.clone(), updater.bundle_key, delegate, id))
     });
-    if let Some((feeds, channel, bundle_key, delegate, id)) = start {
+    if let Some((feeds, bundle_key, delegate, id)) = start {
         notify(None);
         report(UpdateState::Checking);
-        race(feeds, channel, bundle_key, delegate, id);
+        race(feeds, UpdateChannel::installed(), bundle_key, delegate, id);
     }
 }
 
@@ -361,19 +258,12 @@ fn show_native(controller: &AnyObject) {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum FeedChoice {
-    SparkleFeed(String),
-    ManualRollback(String),
-}
+type RaceOutcome = Result<String, Failure>;
 
-type RaceOutcome = Result<FeedChoice, Failure>;
-
-/// 一组地址只结算一次。回退提示和错误均须等所有首选地址返回。
+/// 采用首个验证通过的地址，所有来源均失败后再报告错误。
 #[derive(Default)]
 struct Race {
     left: usize,
-    fallback: Option<String>,
     failure: Option<Failure>,
 }
 
@@ -381,22 +271,16 @@ impl Race {
     fn settle(&mut self, outcome: RaceOutcome) -> Option<RaceOutcome> {
         self.left = self.left.checked_sub(1)?;
         match outcome {
-            Ok(feed @ FeedChoice::SparkleFeed(_)) => {
+            Ok(feed) => {
                 self.left = 0;
                 return Some(Ok(feed));
             }
-            Ok(FeedChoice::ManualRollback(version)) => self.fallback = Some(version),
             Err(reason) => remember_failure(&mut self.failure, reason),
         }
         if self.left != 0 {
             return None;
         }
-        Some(
-            self.fallback
-                .take()
-                .map(FeedChoice::ManualRollback)
-                .ok_or_else(|| self.failure.take().unwrap_or(Failure::Invalid)),
-        )
+        Some(Err(self.failure.take().unwrap_or(Failure::Invalid)))
     }
 }
 
@@ -414,12 +298,8 @@ fn classify_appcast_response(
     } else {
         "x86_64"
     };
-    let current = plinth_version::VERSION;
-    let version = verify_appcast(bytes, &bundle_key, channel, "macos", arch, None)?.version;
-    if offer_update(&version, current, channel) && is_core_downgrade(&version, current) {
-        return Ok(FeedChoice::ManualRollback(version));
-    }
-    Ok(FeedChoice::SparkleFeed(feed.to_owned()))
+    verify_appcast(bytes, &bundle_key, channel, "macos", arch, None)?;
+    Ok(feed.to_owned())
 }
 
 /// 并发请求 `feeds`，优先将本组验证通过的清单送回主线程（`plinthRaced:`）。
@@ -624,8 +504,8 @@ fn load_framework() -> bool {
     }
 }
 
-/// 委托类 `PlinthUpdateDelegate`：给 Sparkle 选通道、接管后台检查找到新版本时的提示，以及
-/// 本模块自己的定时检查（`plinthTick:`）和比通道的结果（`plinthRaced:`）。
+/// 委托类 `PlinthUpdateDelegate`：给 Sparkle 选择更新源、接管后台检查找到新版本时的提示，以及
+/// 本模块自己的定时检查（`plinthTick:`）和更新源的验证结果（`plinthRaced:`）。
 ///
 /// Sparkle 的协议在框架加载以后才有，因此加载以后再注册；注册失败时返回 `None`。
 fn delegate_class() -> Option<&'static AnyClass> {
@@ -725,7 +605,7 @@ fn delegate_class() -> Option<&'static AnyClass> {
     Some(builder.register())
 }
 
-/// `- (NSString *)feedURLStringForUpdater:`：比出来的通道，还没比过时是第一个。
+/// `- (NSString *)feedURLStringForUpdater:`：优先使用通过预检的更新源。
 extern "C-unwind" fn feed_url(
     _this: *mut AnyObject,
     _cmd: Sel,
@@ -733,16 +613,16 @@ extern "C-unwind" fn feed_url(
 ) -> *mut AnyObject {
     let feed = UPDATER.with_borrow(|updater| {
         let updater = updater.as_ref()?;
-        updater.feed.clone().or_else(|| {
-            let resolved = updater.resolved_channel()?;
-            updater.feeds_for(resolved).first().cloned()
-        })
+        updater
+            .feed
+            .clone()
+            .or_else(|| updater.feeds.first().cloned())
     });
     feed.and_then(|f| ns_string(&f))
         .map_or(std::ptr::null_mut(), Retained::autorelease_return)
 }
 
-/// `- (id<SUVersionComparison>)versionComparatorForUpdater:`：按当前通道比较版本，允许从测试版切回稳定版时直接降级安装最新正式版。
+/// 按 `SemVer` 比较版本，允许同版本号的测试版升级为正式版。
 extern "C-unwind" fn version_comparator(
     this: *mut AnyObject,
     _cmd: Sel,
@@ -752,7 +632,7 @@ extern "C-unwind" fn version_comparator(
 }
 
 /// `- (NSComparisonResult)compareVersion:(NSString *)versionA toVersion:(NSString *)versionB`：
-/// 可在后台线程被 Sparkle 调用，按当前更新通道返回 `NSOrderedAscending`（-1）、`NSOrderedSame`（0）或 `NSOrderedDescending`（1）。
+/// 可在后台线程被 Sparkle 调用，返回 `NSOrderedAscending`（-1）、`NSOrderedSame`（0）或 `NSOrderedDescending`（1）。
 extern "C-unwind" fn compare_version(
     _this: *mut AnyObject,
     _cmd: Sel,
@@ -769,7 +649,7 @@ extern "C-unwind" fn compare_version(
     let (Some(a), Some(b)) = (a, b) else {
         return 0;
     };
-    match plinth_config::compare_versions_for_channel(&a, &b, active_channel()) {
+    match plinth_config::compare_versions(&a, &b) {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
         std::cmp::Ordering::Greater => 1,
@@ -866,13 +746,7 @@ extern "C-unwind" fn should_proceed(
     error: *mut *mut AnyObject,
 ) -> Bool {
     const BACKGROUND: isize = 1; // SPUUpdateCheckUpdatesInBackground
-    if check != BACKGROUND {
-        return Bool::YES;
-    }
-    let allowed = UPDATER.with_borrow(|u| {
-        u.as_ref()
-            .is_some_and(|u| PREFERENCES.get() == Some((u.channel, true)))
-    });
+    let allowed = check != BACKGROUND || AUTOMATIC.get();
     // SAFETY: Sparkle 在委托调用期间提供有效的 SUAppcastItem 和可选的 NSError 输出指针。
     unsafe {
         let version: *mut AnyObject = msg_send![item, versionString];
@@ -880,10 +754,7 @@ extern "C-unwind" fn should_proceed(
             && version
                 .as_ref()
                 .and_then(|v| rust_string(v))
-                .is_some_and(|v| {
-                    offer_update(&v, plinth_version::VERSION, active_channel())
-                        && !is_core_downgrade(&v, plinth_version::VERSION)
-                })
+                .is_some_and(|v| offer_update(&v, plinth_version::VERSION))
         {
             return Bool::YES;
         }
@@ -978,7 +849,7 @@ extern "C-unwind" fn tick(_this: *mut AnyObject, _cmd: Sel, _timer: *mut AnyObje
     });
 }
 
-/// 比通道的结果送回主线程：记下胜出的通道，再交给 Sparkle 检查或弹出手动退回引导。
+/// 在主线程记录已验证的更新源，再交给 Sparkle 检查。
 ///
 /// 预检失败时不调用 Sparkle，只有手动检查向发起窗口报告原因。
 extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObject) {
@@ -996,31 +867,15 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
     let Some((controller, requester)) = UPDATER.with_borrow_mut(|updater| {
         let updater = updater.as_mut()?;
         let pending = updater.preflight.take_if(|p| p.id == id)?;
-        updater.feed = match &outcome {
-            Ok(FeedChoice::SparkleFeed(url)) => Some(url.clone()),
-            _ => None,
-        };
+        updater.feed = outcome.as_ref().ok().cloned();
         Some((updater.controller.clone(), pending.requester))
     }) else {
         return;
     };
-    match outcome {
-        Ok(FeedChoice::ManualRollback(version)) => {
-            report(UpdateState::Found(version.clone()));
-            if requester.is_some() {
-                notify(None);
-                prompt_manual(version);
-            } else {
-                notify(Some(version));
-            }
-            return;
-        }
-        Err(reason) => {
-            notify(None);
-            report(UpdateState::check_failed(reason, requester));
-            return;
-        }
-        Ok(FeedChoice::SparkleFeed(_)) => {}
+    if let Err(reason) = outcome {
+        notify(None);
+        report(UpdateState::check_failed(reason, requester));
+        return;
     }
     if requester.is_some() {
         show_native(&controller);
@@ -1031,15 +886,6 @@ extern "C-unwind" fn raced(_this: *mut AnyObject, _cmd: Sel, token: *mut AnyObje
             let () = msg_send![updater, checkForUpdatesInBackground];
         }
     }
-}
-
-/// 通知应用弹出手动退回正式版的下载引导。
-fn prompt_manual(version: String) {
-    HOOKS.with_borrow(|hooks| {
-        if let Some(hooks) = hooks {
-            (hooks.manual)(version);
-        }
-    });
 }
 
 /// 把更新的状态交给应用。
@@ -1112,23 +958,15 @@ mod tests {
     }
 
     #[test]
-    fn update_check_failed_mirror_never_overrides_installable_or_rollback() {
-        let rollback = || Ok(FeedChoice::ManualRollback("0.0.11".into()));
-        let valid = || Ok(FeedChoice::SparkleFeed("verified".into()));
+    fn update_check_uses_first_verified_mirror() {
+        let valid = || Ok("verified".into());
         let mut race = Race {
-            left: 4,
+            left: 3,
             ..Race::default()
         };
-        assert_eq!(race.settle(rollback()), None);
         assert_eq!(race.settle(Err(Failure::UpdateSignature)), None);
         assert_eq!(race.settle(valid()), Some(valid()));
         assert_eq!(race.settle(Err(Failure::Server)), None);
-        let mut race = Race {
-            left: 2,
-            ..Race::default()
-        };
-        assert_eq!(race.settle(rollback()), None);
-        assert_eq!(race.settle(Err(Failure::Network)), Some(rollback()));
     }
 
     #[test]

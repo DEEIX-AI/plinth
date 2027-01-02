@@ -1203,18 +1203,17 @@ pub(super) fn section_specs() -> Vec<(&'static str, &'static str, Vec<Spec>)> {
         ),
         (
             "update",
-            "Auto-update check and release channel preferences. 自动更新检查与版本通道设置。",
+            "Automatic update checks. 自动检查更新。",
             vec![
                 b(
                     "autoCheck",
                     true,
                     "Automatically check for Plinth updates. 自动检查更新。",
                 ),
-                e(
+                deprecated(
                     "channel",
-                    None,
-                    enum_names(&UpdateChannel::ALL, UpdateChannel::name),
-                    "Update channel. Defaults to the channel of the installed build. 更新通道。未设置时跟随当前安装的版本。",
+                    ConfigValueKind::String,
+                    "Deprecated and ignored. Updates follow the installed build. 已废弃，更新通道跟随安装版本。",
                 ),
             ],
         ),
