@@ -226,11 +226,9 @@ fn a_verified_download_replaces_the_appimage() {
     let program =
         appimage::prepare(&item, &appimage, &key.verifying_key(), &progress, &|| true).unwrap();
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
-    assert_eq!(
-        std::fs::read(program.staged.as_ref().unwrap()).unwrap(),
-        bytes
-    );
-    appimage::commit(&program).unwrap();
+    assert_eq!(std::fs::read(&program.stage.path).unwrap(), bytes);
+    assert_eq!(program.sha256, plinth_config::sha256_hex(&bytes));
+    assert_eq!(appimage::commit(program).unwrap(), appimage);
     let mut states = reported.into_inner();
     assert_eq!(states.pop(), Some(UpdateState::Verifying(item.version)));
     let reported: Vec<_> = states
@@ -242,8 +240,6 @@ fn a_verified_download_replaces_the_appimage() {
         .collect();
     assert!(reported.windows(2).all(|w| w[0] <= w[1]), "{reported:?}");
     assert!(reported.iter().all(|&p| p <= 100), "{reported:?}");
-    assert_eq!(program.path, appimage);
-    assert_eq!(program.sha256, plinth_config::sha256_hex(&bytes));
     assert_eq!(std::fs::read(&appimage).unwrap(), bytes);
     assert_eq!(std::fs::read(&decoy).unwrap(), b"untouched");
     let mode = std::fs::metadata(&appimage).unwrap().permissions().mode();
@@ -397,20 +393,20 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
     // 1. Staged prepare leaves original AppImage untouched until commit().
     let prepared =
         appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap();
-    assert!(prepared.staged.is_some());
+    assert!(prepared.stage.path.is_file());
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
     assert_eq!(leftovers(), 1);
-    discard_prepared(Some(prepared));
+    drop(prepared);
     assert_eq!(leftovers(), 0);
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
 
     // 2. Tampering with the staged file before commit() aborts cleanly.
     let tampered =
         appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap();
-    let staged_path = tampered.staged.clone().unwrap();
+    let staged_path = tampered.stage.path.clone();
     std::fs::write(&staged_path, b"corrupted").unwrap();
     assert_eq!(
-        appimage::commit(&tampered),
+        appimage::commit(tampered),
         Err("更新包校验不匹配".to_owned())
     );
     assert_eq!(leftovers(), 0);
@@ -421,10 +417,18 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
     assert_eq!(leftovers(), 0);
     assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
 
+    // A failed rename must release the staging directory without touching the target.
+    let mut blocked =
+        appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap();
+    blocked.path = dir.join("missing-parent").join("app");
+    assert!(appimage::commit(blocked).is_err());
+    assert_eq!(leftovers(), 0);
+    assert_eq!(std::fs::read(&appimage).unwrap(), b"old version");
+
     // 4. Untampered staged file commits atomically.
     let ready =
         appimage::prepare(&item, &appimage, &key.verifying_key(), &|_| {}, &|| true).unwrap();
-    appimage::commit(&ready).unwrap();
+    appimage::commit(ready).unwrap();
     assert_eq!(std::fs::read(&appimage).unwrap(), bytes);
     assert_eq!(leftovers(), 0);
 }
@@ -563,20 +567,23 @@ fn update_channel_switch_rejects_late_success_and_failure_without_resetting_new_
         ..Work::default()
     };
     let epoch = work.epoch;
+    let root = tempfile::tempdir().unwrap();
     let package = Prepared {
+        #[cfg(unix)]
         path: "test".into(),
-        staged: None,
+        stage: staging::Stage::new(root.path(), "plinth-setup.exe").unwrap(),
         sha256: String::new(),
     };
+    let path = package.stage.path.clone();
     assert!(work.configure(Beta, true).is_none());
     assert!(work.configure(Stable, true).is_some());
     assert!(work.configure(Beta, true).is_some());
     assert!(work.begin_check(None));
 
-    let discarded = work.finish_preparation(epoch, "0.1.0".into(), Ok(package.clone()), |_| {
+    let discarded = work.finish_preparation(epoch, "0.1.0".into(), Ok(package), |_| {
         panic!("stale restart")
     });
-    assert_eq!(discarded, Some(package));
+    assert_eq!(discarded.unwrap().stage.path.as_path(), path);
     assert!(
         work.finish_preparation(
             epoch,
@@ -601,9 +608,11 @@ fn update_restart_requires_a_verified_package_from_this_channel() {
         ..Work::default()
     };
     let mut states = Vec::new();
+    let root = tempfile::tempdir().unwrap();
     let package = Prepared {
+        #[cfg(unix)]
         path: "test".into(),
-        staged: None,
+        stage: staging::Stage::new(root.path(), "plinth-setup.exe").unwrap(),
         sha256: String::new(),
     };
     work.finish_preparation(
@@ -617,18 +626,27 @@ fn update_restart_requires_a_verified_package_from_this_channel() {
         [UpdateState::PrepareFailed(PackageError::Signature)]
     );
     assert!(work.ready.is_none());
+    let path = package.stage.path.clone();
     assert!(matches!(work.activity, Activity::Idle));
 
     work.activity = Activity::Preparing;
-    work.finish_preparation(work.epoch, "0.1.0".into(), Ok(package.clone()), |state| {
+    work.finish_preparation(work.epoch, "0.1.0".into(), Ok(package), |state| {
         states.push(state)
     });
     assert_eq!(states.last(), Some(&UpdateState::Ready("0.1.0".into())));
-    assert_eq!(work.ready.as_ref(), Some(&package));
+    assert_eq!(work.ready.as_ref().unwrap().stage.path, path);
     assert!(work.ready_for("0.1.0"));
     assert!(!work.ready_for("0.1.1"));
     assert!(!work.begin_check(None));
-    assert_eq!(work.configure(Stable, true).unwrap().ready, Some(package));
+    assert_eq!(
+        work.configure(Stable, true)
+            .unwrap()
+            .ready
+            .unwrap()
+            .stage
+            .path,
+        path
+    );
     assert!(!work.ready_for("0.1.0"));
     assert!(work.ready.is_none());
     assert!(work.begin_check(None));

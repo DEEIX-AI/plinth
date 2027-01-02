@@ -10,6 +10,8 @@ $Relaunch = $env:PLINTH_UPDATE_RELAUNCH
 $Result = $env:PLINTH_UPDATE_RESULT
 $Version = $env:PLINTH_UPDATE_VERSION
 $setupLock = $null
+$runLock = $null
+$owned = $false
 $stage = 'start'
 function Save-Result([string]$value) {
     if ($Result) { [IO.File]::WriteAllText($Result, $value) }
@@ -38,6 +40,19 @@ try {
         $parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
         if ($parent) { $parent.WaitForExit() }
     }
+    $run = [IO.Path]::GetDirectoryName($Setup)
+    $payload = [IO.Path]::GetFileName($Setup)
+    $marker = Join-Path $run 'plinth.lock'
+    if ([IO.Path]::GetFileName($run) -cnotmatch '^\.plinth\.update-[a-zA-Z0-9]{12}$' -or
+        [IO.Path]::GetDirectoryName($run) -ne [IO.Path]::GetDirectoryName($Result) -or
+        $payload -cnotin @('plinth-setup.exe', 'plinth-setup.msi') -or
+        ([IO.File]::GetAttributes($run) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected staging directory'
+    }
+    $runLock = [IO.File]::Open($marker, 'Open', 'Read', 'None')
+    $reader = [IO.StreamReader]::new($runLock)
+    if ($runLock.Length -gt 32 -or $reader.ReadToEnd() -cne $payload) { throw 'Unexpected payload' }
+    $owned = $true
     $directory = Split-Path -Parent $Executable
     $stage = 'locked'
     Wait-ForFiles $directory
@@ -81,14 +96,18 @@ try {
         $stage = "exit $($process.ExitCode)"
         throw 'Installer failed'
     }
-    $stage = 'version'
-    $after = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
-    # CI also exercises a same-version maintenance install without a target version.
-    if ($Version -and $before -eq $after) {
-        if ($process.ExitCode -in @(1641, 3010)) { $stage = "reboot $Version" }
-        throw 'Executable unchanged'
+    if ($process.ExitCode -in @(1641, 3010)) {
+        # Other components can require a system restart even when plinth.exe changed.
+        $stage = "reboot $Version"
+        Save-Result $stage
+        if ($process.ExitCode -eq 1641) { $Relaunch = '0' }
+    } else {
+        $stage = 'version'
+        $after = (Get-FileHash -LiteralPath $Executable -Algorithm SHA256).Hash
+        # CI also exercises a same-version maintenance install without a target version.
+        if ($Version -and $before -eq $after) { throw 'Executable unchanged' }
+        Save-Result "installed $Version"
     }
-    Save-Result "installed $Version"
 } catch {
     try { Save-Result $stage } catch { Write-Error 'Cannot record update result' -ErrorAction Continue }
     if ($Relaunch -eq '1' -and [IO.File]::Exists($Executable)) {
@@ -98,9 +117,21 @@ try {
     exit 1
 } finally {
     if ($setupLock) { $setupLock.Dispose() }
+    # Release the verified handle first. If deletion fails, leave the marker
+    # for the startup sweep. Never remove the result or unrelated files.
+    try {
+        if ($owned) { [IO.File]::Delete($Setup) }
+    } catch { $owned = $false }
+    if ($runLock) { $runLock.Dispose() }
+    if ($owned) {
+        try {
+            [IO.File]::Delete($marker)
+            [IO.Directory]::Delete($run, $false)
+        } catch { Write-Verbose 'Staging directory retained' }
+    }
 }
 if ($Relaunch -eq '1') {
     try { Start-Process -FilePath $Executable -WorkingDirectory $directory }
-    catch { Save-Result 'relaunch'; exit 1 }
+    catch { if ($stage -notlike 'reboot *') { Save-Result 'relaunch' }; exit 1 }
 }
 exit 0

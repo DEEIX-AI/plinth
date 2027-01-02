@@ -10,6 +10,7 @@ use super::*;
 fn a_verified_installer_is_kept_for_exit() {
     let root = tempfile::tempdir().unwrap();
     let dir = root.path().join("update");
+    std::fs::create_dir(&dir).unwrap();
     let served = root.path().join("served.exe");
     let bytes = b"new installer".to_vec();
     std::fs::write(&served, &bytes).unwrap();
@@ -25,7 +26,7 @@ fn a_verified_installer_is_kept_for_exit() {
     for (kind, extension) in [(Kind::Nsis, "exe"), (Kind::Msi, "msi")] {
         let error = prepare_in(&dir, &item, &other, kind, &|_| {}, &|| true).unwrap_err();
         assert_eq!(error, PackageError::Signature);
-        assert!(!dir.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 
         let long = Item {
             length: item.length + 1,
@@ -34,10 +35,10 @@ fn a_verified_installer_is_kept_for_exit() {
         let error =
             prepare_in(&dir, &long, &key.verifying_key(), kind, &|_| {}, &|| true).unwrap_err();
         assert_eq!(error, PackageError::Size);
-        assert!(!dir.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 
         assert!(prepare_in(&dir, &item, &key.verifying_key(), kind, &|_| {}, &|| false).is_err());
-        assert!(!dir.exists());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 
         let states = std::cell::RefCell::new(Vec::new());
         let setup = prepare_in(
@@ -53,8 +54,8 @@ fn a_verified_installer_is_kept_for_exit() {
             states.into_inner().last(),
             Some(&UpdateState::Verifying(item.version.clone()))
         );
-        assert_eq!(setup.path.extension().unwrap(), extension);
-        assert_eq!(std::fs::read(&setup.path).unwrap(), bytes);
+        assert_eq!(setup.stage.path.extension().unwrap(), extension);
+        assert_eq!(std::fs::read(&setup.stage.path).unwrap(), bytes);
         assert_eq!(setup.sha256, plinth_config::sha256_hex(&bytes));
     }
 }
@@ -71,7 +72,7 @@ fn missing_installation_marker_is_not_a_download_error() {
     };
     let key = SigningKey::from_bytes(&[7; 32]);
     assert_eq!(
-        prepare(&item, &exe, &key.verifying_key(), &|_| {}, &|| true),
-        Err(PackageError::Installation)
+        prepare(&item, &exe, &key.verifying_key(), &|_| {}, &|| true).unwrap_err(),
+        PackageError::Installation
     );
 }

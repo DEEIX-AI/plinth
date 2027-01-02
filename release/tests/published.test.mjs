@@ -93,11 +93,14 @@ function fixture(t, version = "0.2.0-beta.1", signers = {}) {
 test("download host must serve signed active feeds without redirects", async (t) => {
   const { check, urls } = fixture(t, "0.2.0");
   await check();
-  urls.set(`${MIRROR_BASE}/beta/appcast-linux.xml`, Buffer.from("stale"));
+  const beta = `${MIRROR_BASE}/beta/appcast-linux.xml`;
+  const expected = urls.get(beta);
+  urls.set(beta, Buffer.from("stale"));
   await assert.rejects(check(), /Feed mirror .*beta.*length/);
+  await check({ skipR2: true }, { ...noWrites, waitForCache: () => urls.set(beta, expected) });
   urls.set(`${MIRROR_BASE}/stable/appcast-windows.xml`, 302);
   await assert.rejects(check(), /HTTP 302/);
-  await check({ skipR2: true });
+  await assert.rejects(check({ skipR2: true }), /HTTP 302/);
 });
 
 test("read-only audit checks client URLs, stable Arch packages and the active Beta feeds", async (t) => {

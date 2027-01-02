@@ -36,10 +36,23 @@ impl InstallFailure {
     reason = "local-only: consumes the updater result"
 )]
 pub(super) fn take(path: &Path, running: &str) -> Option<InstallFailure> {
-    use InstallFailure as F;
     let result = std::fs::read_to_string(path).ok()?;
+    #[cfg(windows)]
+    let restarted = result.starts_with("reboot ")
+        && std::fs::metadata(path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|time| time.elapsed().ok())
+            .is_some_and(|age| age > crate::windows::uptime());
+    #[cfg(not(windows))]
+    let restarted = false;
     std::fs::remove_file(path).ok()?;
-    Some(match result.trim() {
+    interpret(result.trim(), running, restarted)
+}
+
+fn interpret(result: &str, running: &str, restarted: bool) -> Option<InstallFailure> {
+    use InstallFailure as F;
+    Some(match result {
         "start" => F::Start,
         "locked" => F::Locked,
         "package" => F::Package,
@@ -47,12 +60,9 @@ pub(super) fn take(path: &Path, running: &str) -> Option<InstallFailure> {
         "version" => F::Version,
         line if line.strip_prefix("installed ") == Some(running) => return None,
         line if line.starts_with("installed ") => F::Version,
-        line if line.starts_with("reboot ") => {
-            if line.strip_prefix("reboot ") == Some(running) {
-                return None;
-            }
-            F::Restart
-        }
+        line if line.starts_with("reboot ") && !restarted => F::Restart,
+        line if line.strip_prefix("reboot ") == Some(running) => return None,
+        line if line.starts_with("reboot ") => F::Version,
         line => line
             .strip_prefix("exit ")
             .and_then(|s| s.parse().ok())
@@ -66,13 +76,18 @@ mod tests {
 
     #[test]
     fn update_install_result_requires_the_expected_version_and_is_consumed_once() {
+        assert_eq!(interpret("reboot 1.2.3", "1.2.3", true), None);
+        assert_eq!(
+            interpret("reboot 1.2.4", "1.2.3", true),
+            Some(InstallFailure::Version)
+        );
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("result");
         for (record, expected) in [
             ("installed 1.2.3", None),
             ("installed 1.2.4", Some(InstallFailure::Version)),
             ("reboot 1.2.4", Some(InstallFailure::Restart)),
-            ("reboot 1.2.3", None),
+            ("reboot 1.2.3", Some(InstallFailure::Restart)),
             ("exit 1603", Some(InstallFailure::Exit(1603))),
             ("locked", Some(InstallFailure::Locked)),
             ("exit private/path", Some(InstallFailure::Installer)),

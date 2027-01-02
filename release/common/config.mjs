@@ -84,12 +84,6 @@ export function updateChannels(version) {
 
 export const releaseAssetUrl = (version, name) => `${releases}/download/${encodeURIComponent(`v${version}`)}/${encodeURIComponent(name)}`;
 
-// Only the appcast enclosure changes. GitHub metadata, source links and mirror
-// recovery still refer to the original release asset.
-export const updateAssetUrl = (version, name) => usesDownloadMirror(version)
-  ? `${MIRROR_BASE}/v${encodeURIComponent(version)}/${encodeURIComponent(name)}`
-  : releaseAssetUrl(version, name);
-
 function releaseConfig({ version, thumbprint }) {
   requireUnified(version);
   if (thumbprint && !/^[0-9A-Fa-f]{40}$/.test(thumbprint)) throw new Error("--thumbprint must be a 40-digit SHA-1 certificate thumbprint");

@@ -57,10 +57,11 @@ fn download_with_fallback(
     should_commit: &dyn Fn() -> bool,
     mut attempt: impl FnMut(&str) -> Result<(), PackageError>,
 ) -> Result<(), PackageError> {
-    let result = attempt(&item.url);
-    if matches!(result, Err(PackageError::Download(_)))
-        && should_commit()
-        && let Some(asset) = item.url.strip_prefix("https://dl.plinthwrite.com/")
+    // Historical clients and Sparkle use the signed URL directly. Only
+    // substitute a known Plinth release path for the first attempt.
+    if let Some(asset) = item
+        .url
+        .strip_prefix("https://github.com/DEEIX-AI/plinth/releases/download/")
         && let Some((tag, file)) = asset.split_once('/')
         && tag.strip_prefix('v') == Some(&item.version)
         && file.starts_with(&format!("Plinth-{}-", item.version))
@@ -68,11 +69,12 @@ fn download_with_fallback(
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
     {
-        return attempt(&format!(
-            "https://github.com/DEEIX-AI/plinth/releases/download/{asset}"
-        ));
+        let result = attempt(&format!("https://dl.plinthwrite.com/{asset}"));
+        if !matches!(result, Err(PackageError::Download(_))) || !should_commit() {
+            return result;
+        }
     }
-    result
+    attempt(&item.url)
 }
 
 /// 把 `url` 下载到 `path`：优先使用 `curl`，未安装时使用 `wget`。
@@ -252,7 +254,7 @@ mod tests {
     fn update_package_fallback_respects_cancellation_and_integrity_errors() {
         let item = Item {
             version: "1.0.0".into(),
-            url: "https://dl.plinthwrite.com/v1.0.0/Plinth-1.0.0-windows-x64.msi".into(),
+            url: "https://github.com/DEEIX-AI/plinth/releases/download/v1.0.0/Plinth-1.0.0-windows-x64.msi".into(),
             length: 1,
             signature: [0; 64],
         };
@@ -271,13 +273,13 @@ mod tests {
                     Ok(())
                 }
             });
-            assert_eq!(urls[0], item.url);
+            assert_eq!(
+                urls[0],
+                "https://dl.plinthwrite.com/v1.0.0/Plinth-1.0.0-windows-x64.msi"
+            );
             assert_eq!(result.is_ok(), retry);
             if retry {
-                assert_eq!(
-                    urls[1],
-                    "https://github.com/DEEIX-AI/plinth/releases/download/v1.0.0/Plinth-1.0.0-windows-x64.msi"
-                );
+                assert_eq!(urls[1], item.url);
             }
         }
     }

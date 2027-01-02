@@ -96,22 +96,12 @@ struct Updater {
 }
 
 /// 已通过长度与 Ed25519 签名校验、待退出后应用的更新产物。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct Prepared {
-    /// 已核对的本地路径：AppImage 目标文件或下载完成的安装包。
-    pub(super) path: PathBuf,
-    /// Unix AppImage 退出前才原子替换的暂存文件路径（切换通道时直接删除）。
-    #[cfg_attr(
-        windows,
-        allow(dead_code, reason = "called only on non-Windows platforms")
-    )]
-    pub(super) staged: Option<PathBuf>,
-    /// 校验通过时在内存中计算的 SHA-256 十六进制摘要（提权或替换前复核用）。
-    #[cfg_attr(
-        not(any(windows, unix)),
-        allow(dead_code, reason = "called only on desktop platforms")
-    )]
-    pub(super) sha256: String,
+    #[cfg(unix)]
+    path: PathBuf,
+    stage: staging::Stage,
+    sha256: String,
 }
 
 #[derive(Default)]
@@ -231,26 +221,7 @@ pub fn configure(channel: plinth_config::UpdateChannel, automatic: bool) {
         }
         previous.ready
     });
-    discard_prepared(discarded);
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "local-only: cleans staged local updater installers"
-)]
-fn discard_prepared(prepared: Option<Prepared>) {
-    #[cfg(windows)]
-    if let Some(prepared) = prepared
-        && let Some(dir) = prepared.path.parent()
-    {
-        let _ = std::fs::remove_dir_all(dir);
-    }
-    #[cfg(unix)]
-    if let Some(prepared) = prepared
-        && let Some(staged) = prepared.staged
-    {
-        let _ = std::fs::remove_file(staged);
-    }
+    drop(discarded);
 }
 
 /// 返回是否启用了更新检查。
@@ -300,6 +271,7 @@ pub fn start(
     let initial = UpdateState::Idle;
     report(initial);
     std::thread::spawn(move || {
+        platform::sweep();
         std::thread::sleep(FIRST_CHECK);
         loop {
             tick();
@@ -482,7 +454,7 @@ fn prepare_package(updater: &Updater, target: &Path, item: Item, epoch: u64) {
         work(|w| w.epoch == epoch)
     });
     let discarded = work(|w| w.finish_preparation(epoch, item.version, result, report));
-    discard_prepared(discarded);
+    drop(discarded);
 }
 
 /// 事件循环结束后应用已准备好的更新；仅在退出流程确认重启时启动新版本。
@@ -491,11 +463,11 @@ pub fn after_exit(relaunch: bool) {
     if let Some((program, version)) =
         work(|w| Some((w.ready.take()?, w.item.as_ref()?.version.clone())))
     {
-        installer::after_exit(&program, &version, relaunch);
+        installer::after_exit(program, &version, relaunch);
     }
     #[cfg(unix)]
     if let Some(program) = work(|w| w.ready.take()) {
-        platform::after_exit(&program, relaunch);
+        platform::after_exit(program, relaunch);
     }
 }
 
@@ -576,6 +548,7 @@ mod appimage;
 pub(crate) mod install_result;
 #[cfg(windows)]
 mod installer;
+mod staging;
 #[cfg(test)]
 mod tests;
 mod transfer;

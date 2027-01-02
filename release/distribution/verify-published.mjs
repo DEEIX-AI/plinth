@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -92,7 +93,7 @@ async function repairBeta(release, run) {
 }
 
 export async function verifyPublished({ tag, version, repair, skipR2, ...source },
-  { run = gh, create = createMissing } = {}) {
+  { run = gh, create = createMissing, waitForCache } = {}) {
   // Only the two frozen entries can be audited independently of the release checkout.
   const archive = isFrozenTag(tag)
     && repair === undefined && source.expectedSha === undefined && source.expectedDirectory === undefined;
@@ -117,11 +118,21 @@ export async function verifyPublished({ tag, version, repair, skipR2, ...source 
       console.log(`Beta: ${tag} does not own this channel, skipped`);
     }
     if (repair) return;
-    if (skipR2) return console.log("Download host: skipped by request");
     if (usesDownloadMirror(version)) {
-      if (shouldMarkLatest(version, published)) await verifyFeedMirror(release, "stable");
-      if (shouldSyncBetaChannel(version, published)) await verifyFeedMirror(release, "beta");
+      const checkFeeds = async () => {
+        if (shouldMarkLatest(version, published)) await verifyFeedMirror(release, "stable");
+        if (shouldSyncBetaChannel(version, published)) await verifyFeedMirror(release, "beta");
+      };
+      try {
+        await checkFeeds();
+      } catch (error) {
+        if (!waitForCache) throw error;
+        console.warn("Checking the download host again after the 60-second feed cache expires");
+        await waitForCache();
+        await checkFeeds();
+      }
     }
+    if (skipR2) return console.log("R2: skipped by request");
     await verifyMirror(release);
   });
 }
@@ -133,7 +144,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     } });
     await verifyPublished({
       tag: values.tag, expectedSha: values.sha, repair: values.repair, skipR2: values["skip-r2"], expectedDirectory: values.dir,
-    });
+    }, { waitForCache: () => sleep(65_000) });
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

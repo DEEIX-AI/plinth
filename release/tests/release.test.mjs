@@ -738,9 +738,9 @@ test("publication rejects unsigned bytes, wrong keys, substituted feeds and dama
     }
     const xml = feed.split("<!-- sparkle-signatures:")[0];
     for (const spec of packages) {
-      assert.ok(xml.includes(`url="https://dl.plinthwrite.com/v${version}/${spec.name}"`));
+      assert.ok(xml.includes(`url="https://github.com/DEEIX-AI/plinth/releases/download/v${version}/${spec.name}"`));
     }
-    writeFileSync(path, signFeed(xml.replace("dl.plinthwrite.com", "example.org"), privateKey));
+    writeFileSync(path, signFeed(xml.replace("github.com", "example.org"), privateKey));
     assert.throws(verify, /contents/);
     writeFileSync(path, feed);
     for (const { name } of packages) {
