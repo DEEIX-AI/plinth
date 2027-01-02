@@ -49,8 +49,17 @@ if ($shell::ExtractIconEx("$root/target/$Target/release/plinth.exe", -1, [IntPtr
 foreach ($kind in @('nsis', 'msi')) {
     $directory = Join-Path $work "$kind installation with spaces"
     $suffix = if ($kind -eq 'nsis') { '-setup.exe' } else { '.msi' }
+    $payload = if ($kind -eq 'nsis') { 'plinth-setup.exe' } else { 'plinth-setup.msi' }
     # msiexec cannot open a package path written with forward slashes (error 1619).
     $setup = (Resolve-Path "$bundle/$kind/Plinth-$version-$platform$suffix").Path
+    if ($kind -eq 'msi') {
+        # This test reinstalls the same ProductCode. Windows Installer looks for
+        # the original MSI filename during maintenance. Use the updater's name
+        # for the initial install too, in a directory separate from staging.
+        $initial = Join-Path $work $payload
+        Copy-Item -LiteralPath $setup -Destination $initial -Force
+        $setup = $initial
+    }
     $classes = if ($kind -eq 'nsis') { 'HKCU:\Software\Classes' } else { 'HKLM:\Software\Classes' }
     $defaults = @{}
     foreach ($type in @('md', 'markdown')) {
@@ -155,7 +164,6 @@ foreach ($kind in @('nsis', 'msi')) {
         }
         # Tampered or mismatched SHA-256 must be rejected before running the installer (anti-TOCTOU).
         $run = Join-Path $work '.plinth.update-test00000001'
-        $payload = if ($kind -eq 'nsis') { 'plinth-setup.exe' } else { 'plinth-setup.msi' }
         $staged = Join-Path $run $payload
         [void][IO.Directory]::CreateDirectory($run)
         [IO.File]::WriteAllText((Join-Path $run 'plinth.lock'), $payload)
