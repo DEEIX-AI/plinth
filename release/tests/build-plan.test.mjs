@@ -369,6 +369,8 @@ test("public pull requests run read-only CI and releases use protected jobs", t 
   const check = verify.steps.at(-1);
   assert.equal(check.env.RELEASE_TAG, "${{ needs.prepare.outputs.release-tag }}");
   assert.equal(check.env.SOURCE_SHA, "${{ needs.prepare.outputs.source-sha }}");
+  assert.equal(check.env.GITHUB_API_TOKEN, "${{ github.token }}");
+  assert.match(check.run, /--skip-r2 --report-feed-challenges/);
   assert.match(check.run, /verify-published\.mjs --tag "\$RELEASE_TAG" --sha "\$SOURCE_SHA"/);
   const website = parent.website;
   assert.deepEqual(website.needs, ["prepare", "publish", "verify", "promote"]);
