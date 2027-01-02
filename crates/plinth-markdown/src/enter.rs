@@ -893,10 +893,21 @@ pub fn list_continuation(p: &Prefix<'_>) -> String {
     })
 }
 
+impl Prefix<'_> {
+    /// 围栏的正文和闭合行沿用开行的引用和缩进。列表标记只写一次，后续行对齐内容列。
+    pub fn fence_margin(&self) -> String {
+        if self.marker.is_some() {
+            return format!("{}{}", self.quote, list_continuation(self));
+        }
+        let indent = self.rest.len() - self.rest.trim_start_matches([' ', '\t']).len();
+        format!("{}{}", self.quote, &self.rest[..indent])
+    }
+}
+
 /// 开围栏后是否已有闭围栏，以及需要补全时应插入的内容。
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fence {
-    /// 后面已有闭围栏，回车按代码或公式内容里的普通换行处理。
+    /// 后面已有闭围栏，回车只需插入内容行。
     Closed,
     /// 插入开围栏之后的换行及闭围栏，光标留在两段之间。
     Open {
@@ -920,68 +931,102 @@ pub fn fence<'a>(before: &str, after: &str, below: impl Iterator<Item = &'a str>
 pub fn fence_lazy<S: AsRef<str>>(
     before: &str,
     after: &str,
-    mut below: impl Iterator<Item = S>,
+    below: impl Iterator<Item = S>,
 ) -> Option<Fence> {
-    if !after.trim().is_empty() {
-        return None;
-    }
-    let p = parse(before);
-    let body = p.rest.trim_start_matches(' ');
-    if p.rest.len() - body.len() > 3 {
-        return None;
-    }
-    let body = body.trim_end();
-    let fence = if body == "$$" {
-        let closed = below
-            .take_while(|l| !l.as_ref().trim().is_empty())
-            .any(|l| l.as_ref().trim_end().ends_with("$$"));
-        if closed {
-            return Some(Fence::Closed);
-        }
-        "$$".to_owned()
-    } else {
-        let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-        let n = body.chars().take_while(|&x| x == c).count();
-        if n < 3 || (c == '`' && body[n..].contains('`')) {
-            return None;
-        }
-        let marker = c.to_string().repeat(3);
-        let closed = below
-            .find_map(|l| {
-                let trimmed = l.as_ref().trim_start_matches([' ', '\t', '>']);
-                trimmed.starts_with(&marker).then(|| {
-                    let t = trimmed.trim_end();
-                    t.chars().all(|x| x == c) && t.len() >= n
-                })
-            })
-            .unwrap_or(false);
-        if closed {
-            return Some(Fence::Closed);
-        }
-        c.to_string().repeat(n)
-    };
-    let prefix = format!("{}{}", p.quote, list_continuation(&p));
-    Some(Fence::Open {
-        head: format!("\n{prefix}"),
-        tail: format!("\n{prefix}{fence}"),
-    })
+    FenceLine::new(before, |_| None)?.complete(after, below)
 }
 
-/// If `line` begins with an opening backtick fence (`>= 3` backticks), return
-/// `(open_end_byte, expected_closing_fence_line)`.
+/// 一条候选开围栏行。缩进以所在列表的内容列为起点。
+pub struct FenceLine<'a> {
+    prefix: Prefix<'a>,
+    body: &'a str,
+    offset: usize,
+}
+
+impl<'a> FenceLine<'a> {
+    /// 只在缩进可能属于外层列表时查询续行前缀的字节数（包含引用）。
+    pub fn new(line: &'a str, item_margin: impl FnOnce(&str) -> Option<usize>) -> Option<Self> {
+        let prefix = parse(line);
+        let body = prefix.rest.trim_start_matches([' ', '\t']);
+        if !body.starts_with("```") && !body.starts_with("~~~") && !body.starts_with("$$") {
+            return None;
+        }
+        let offset = line.len() - body.len();
+        let indent = &prefix.rest[..prefix.rest.len() - body.len()];
+        if indent.len() > 3 || indent.contains('\t') {
+            let margin = &line[..offset];
+            let extra = margin.get(item_margin(margin)?..)?;
+            if extra.len() > 3 || extra.contains('\t') {
+                return None;
+            }
+        }
+        Some(Self {
+            prefix,
+            body,
+            offset,
+        })
+    }
+
+    /// 已补全的反引号围栏改为行内代码时，用开标记末尾位置和预期闭行核对原文。
+    pub fn backtick_close(&self) -> Option<(usize, String)> {
+        let n = self.body.bytes().take_while(|&b| b == b'`').count();
+        if n < 3 {
+            return None;
+        }
+        let margin = self.prefix.fence_margin();
+        Some((self.offset + n, format!("{margin}{}", "`".repeat(n))))
+    }
+
+    /// 检查下方是否已有闭围栏，按开行的前缀生成补全文本。
+    pub fn complete<S: AsRef<str>>(
+        &self,
+        after: &str,
+        mut below: impl Iterator<Item = S>,
+    ) -> Option<Fence> {
+        if !after.trim().is_empty() {
+            return None;
+        }
+        let body = self.body.trim_end();
+        let fence = if body == "$$" {
+            let closed = below
+                .take_while(|l| !l.as_ref().trim().is_empty())
+                .any(|l| l.as_ref().trim_end().ends_with("$$"));
+            if closed {
+                return Some(Fence::Closed);
+            }
+            "$$".to_owned()
+        } else {
+            let c = body.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+            let n = body.chars().take_while(|&x| x == c).count();
+            if n < 3 || (c == '`' && body[n..].contains('`')) {
+                return None;
+            }
+            let marker = c.to_string().repeat(3);
+            let closed = below
+                .find_map(|l| {
+                    let trimmed = l.as_ref().trim_start_matches([' ', '\t', '>']);
+                    trimmed.starts_with(&marker).then(|| {
+                        let t = trimmed.trim_end();
+                        t.chars().all(|x| x == c) && t.len() >= n
+                    })
+                })
+                .unwrap_or(false);
+            if closed {
+                return Some(Fence::Closed);
+            }
+            c.to_string().repeat(n)
+        };
+        let prefix = self.prefix.fence_margin();
+        Some(Fence::Open {
+            head: format!("\n{prefix}"),
+            tail: format!("\n{prefix}{fence}"),
+        })
+    }
+}
+
+/// 返回反引号开标记末尾的字节位置和预期的闭围栏行。
 pub fn opening_backtick_fence_close(line: &str) -> Option<(usize, String)> {
-    let p = parse(line);
-    let body = p.rest.trim_start_matches(' ');
-    if p.rest.len() - body.len() > 3 {
-        return None;
-    }
-    let n = body.bytes().take_while(|&b| b == b'`').count();
-    if n < 3 {
-        return None;
-    }
-    let open_end = line.len() - body.len() + n;
-    let prefix = format!("{}{}", p.quote, list_continuation(&p));
-    Some((open_end, format!("{prefix}{}", "`".repeat(n))))
+    FenceLine::new(line, |_| None)?.backtick_close()
 }
 
 /// Returns the byte offset (relative to `block`) for an anchor paragraph inside an empty

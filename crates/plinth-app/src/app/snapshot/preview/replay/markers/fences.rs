@@ -13,6 +13,42 @@ fn click_end(app: &mut App) {
 }
 
 #[test]
+fn fence_container_keeps_the_closer_and_first_code_line_inside_the_item() {
+    for eol in ENDINGS {
+        for (before, margin) in [
+            ("- 项目\n  ", "  "),
+            ("1. 项目\n   ", "   "),
+            ("- 父\n  - 子\n    ", "    "),
+            ("> - 项目\n>   ", ">   "),
+            ("- ", "  "),
+            ("> ", "> "),
+        ] {
+            let before = before.replace('\n', eol);
+            let rest = format!("{eol}{eol}后文");
+            let source = format!("{before}{rest}");
+            let (mut app, _dir) = open_case("md-fence-container", &source, &before, focused_editor);
+            for _ in 0..3 {
+                Character("`", KeyCode::Backquote).apply(&mut app);
+                settle(&mut app);
+            }
+            let paired = format!("{before}```|{eol}{margin}```{rest}");
+            assert_eq!(with_caret(&app), paired);
+            Key(NamedKey::Enter).apply(&mut app);
+            settle(&mut app);
+            assert_eq!(
+                with_caret(&app),
+                format!("{before}```{eol}{margin}|{eol}{margin}```{rest}")
+            );
+            Undo.apply(&mut app);
+            settle(&mut app);
+            assert_eq!(with_caret(&app), paired);
+            click_end(&mut app);
+            assert!(app.live_leaf().is_some_and(|leaf| leaf.kind.is_prose()));
+        }
+    }
+}
+
+#[test]
 fn leaving_a_partial_or_paired_fence_keeps_the_following_paragraph() {
     for mark in ["`", "~"] {
         for taps in 1..=4 {

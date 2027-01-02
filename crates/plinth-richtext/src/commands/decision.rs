@@ -229,9 +229,18 @@ impl<'a> KeyContext<'a> {
                 return Some(plan);
             }
             if let Some(rule) = input_rules::plan_fence_enter_rule(rope, leaf, sel, ending) {
-                // 已有闭围栏时由普通编辑器插入单个换行，不能继续匹配正文分段。
                 return match rule {
-                    FenceEnterRule::Closed => None,
+                    FenceEnterRule::Closed => {
+                        // 普通换行只能续上空白，无法补出引用标记或列表内容列。
+                        let line = line_text(rope, rope.char_to_line(sel.head));
+                        let margin = enter::parse(&line).fence_margin();
+                        (!margin.is_empty()).then(|| KeyPlan::Replace {
+                            range: CharOffset::range(sel.range()),
+                            insert: format!("\n{margin}"),
+                            caret: None,
+                            paragraph_start: None,
+                        })
+                    }
                     FenceEnterRule::AutoClose(rule) => Some(KeyPlan::Rule(rule, None)),
                 };
             }

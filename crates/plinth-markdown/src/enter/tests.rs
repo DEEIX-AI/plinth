@@ -178,6 +178,12 @@ fn enter_after_a_fence_closes_it() {
     };
     assert_eq!(close("```rust", &[]), open("\n", "\n```"));
     assert_eq!(close("> ~~~~", &["后文"]), open("\n> ", "\n> ~~~~"));
+    assert_eq!(close(">   ~~~js", &[]), open("\n>   ", "\n>   ~~~"));
+    assert_eq!(close("    ```", &[]), None);
+    assert_eq!(
+        opening_backtick_fence_close("  ```text"),
+        Some((5, "  ```".to_owned()))
+    );
     assert_eq!(close("$$", &["", "$$"]), open("\n", "\n$$"));
     // 下一个代码块的开围栏不视为闭围栏。
     assert_eq!(

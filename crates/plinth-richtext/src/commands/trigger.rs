@@ -401,6 +401,11 @@ mod tests {
         assert_eq!(next, "```rust\r\n\r\n```\r\n");
         assert_eq!(plan.selection, Selection::point(9));
 
+        let item = Rope::from_str("- 项目\n  ```ru\n  ```");
+        let plan = plan_accept_code_language(&item, 10, "rust", false, false).unwrap();
+        assert_eq!(apply(&item, &plan, false), "- 项目\n  ```rust\n  \n  ```");
+        assert_eq!(plan.selection, Selection::point(17));
+
         let badge = Rope::from_str("```rust\nlet a = 1;\n```");
         let plan = plan_accept_code_language(&badge, 3, "python", true, false).unwrap();
         let next = apply(&badge, &plan, false);
