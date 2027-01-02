@@ -1664,7 +1664,7 @@
     },
     "update": {
       "additionalProperties": false,
-      "description": "Auto-update check and release channel preferences. 自动更新检查与版本通道设置。",
+      "description": "Automatic update checks. 自动检查更新。",
       "properties": {
         "autoCheck": {
           "default": true,
@@ -1672,11 +1672,8 @@
           "type": "boolean"
         },
         "channel": {
-          "description": "Update channel. Defaults to the channel of the installed build. 更新通道。未设置时跟随当前安装的版本。",
-          "enum": [
-            "stable",
-            "beta"
-          ],
+          "deprecated": true,
+          "description": "Deprecated and ignored. Updates follow the installed build. 已废弃，更新通道跟随安装版本。",
           "type": "string"
         }
       },

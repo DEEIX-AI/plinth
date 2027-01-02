@@ -311,7 +311,6 @@ impl From<BackgroundJob> for UserEvent {
 pub use editor::conflict::DiskEvent;
 #[cfg(target_os = "macos")]
 pub use lifecycle::install::InstallEvent;
-pub use settings::UpdateEvent;
 #[cfg(target_os = "macos")]
 pub use settings::quick_look::QuickLookEvent;
 pub use workspace::folders::WorkspaceTransferEvent;
@@ -335,8 +334,9 @@ pub enum UserEvent {
     Pick(PickEvent),
     /// Window shell, OS menu, dock, and close-confirmation events.
     Shell(ShellEvent),
-    /// Update-check, update-state, and update-channel events.
-    Update(UpdateEvent),
+    /// Manual update check from the macOS application menu.
+    #[cfg(target_os = "macos")]
+    CheckForUpdates,
     /// macOS Applications-folder installation prompt events.
     #[cfg(target_os = "macos")]
     Install(InstallEvent),

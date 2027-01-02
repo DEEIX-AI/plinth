@@ -141,7 +141,7 @@ fn installation_type_selects_its_own_payload() {
 }
 
 #[test]
-fn msi_channel_switch_cannot_reinstall_the_shared_winc_family() {
+fn msi_updates_cannot_reinstall_the_shared_winc_family() {
     let sig = Base64::encode_string(&[1; 64]);
     let tagged = |version, kind| {
         item_xml(version, "x86_64", "https://x/setup", 42, &sig)
@@ -266,31 +266,6 @@ fn feeds_must_carry_a_matching_signature() {
     let other = SigningKey::from_bytes(&[9; 32]).verifying_key();
     assert_eq!(signed_part(signed.as_bytes(), &other), None);
     assert_eq!(signed_part(feed.as_bytes(), &key.verifying_key()), None);
-}
-
-#[test]
-fn channel_aware_update_offering_supports_beta_to_stable_downgrade() {
-    use plinth_config::UpdateChannel::{Beta, Stable};
-
-    assert!(offer_update("0.0.8", "0.1.0-beta.3", Stable));
-    assert!(!offer_update("0.0.8", "0.1.0", Stable));
-    assert!(!offer_update("0.0.8", "0.0.8", Stable));
-    assert!(offer_update("0.1.0-beta.3", "0.0.8", Beta));
-    assert!(offer_update("0.1.0", "0.1.0-beta.3", Beta));
-    assert!(!offer_update("0.1.0-beta.7", "0.1.0-beta.4", Stable));
-    for from in [
-        "0.0.1",
-        "0.0.8",
-        "0.0.11",
-        "0.1.0-beta.2",
-        "0.1.0-beta.3",
-        "0.1.0-beta.7",
-    ] {
-        assert!(offer_update("0.1.0", from, Stable));
-    }
-    assert!(!offer_update("0.1.0", "0.1.0", Stable));
-    assert!(offer_update("0.1.1", "0.1.0", Stable));
-    assert!(!offer_update("0.1.0-beta.2", "0.1.0-beta.3", Beta));
 }
 
 fn update_item(version: &str) -> Item {
@@ -435,7 +410,7 @@ fn staged_appimage_waits_for_commit_and_discards_cleanly() {
 
 #[test]
 fn update_check_retries_only_within_the_selected_channel() {
-    use plinth_config::UpdateChannel::{Beta, Stable};
+    use UpdateChannel::{Beta, Stable};
 
     let temp = tempfile::tempdir().unwrap();
     let key = signing_key();
@@ -482,11 +457,7 @@ fn update_check_reports_wrong_signer_separately_from_an_invalid_response() {
         &Base64::encode_string(&[1; 64]),
     )]);
     std::fs::write(&path, sign_feed(&feed, &SigningKey::from_bytes(&[9; 32]))).unwrap();
-    let result = check_feeds(
-        &[file_url(&path)],
-        &key,
-        plinth_config::UpdateChannel::Stable,
-    );
+    let result = check_feeds(&[file_url(&path)], &key, UpdateChannel::Stable);
     assert!(
         matches!(result, Err(Failure::UpdateSignature)),
         "the signature failure lost its reason"
@@ -510,7 +481,7 @@ fn update_check_does_not_report_latest_for_broken_package_metadata() {
         check_feeds(
             &[file_url(&path)],
             &key.verifying_key(),
-            plinth_config::UpdateChannel::Stable
+            UpdateChannel::Stable
         ),
         Err(Failure::Invalid)
     ));
@@ -540,33 +511,27 @@ fn update_check_manual_request_joins_background_work_but_not_an_install() {
         plinth_config::Config::default(),
     ));
     let mut work = Work::default();
-    let stable = plinth_config::UpdateChannel::Stable;
-    work.configure(stable, true);
     assert!(work.begin_check(None));
     let epoch = work.epoch;
-    assert!(work.configure(stable, false).is_some());
+    assert!(work.cancel_automatic_check());
     assert_ne!(work.epoch, epoch);
     assert!(work.begin_check(None));
     assert!(!work.begin_check(Some(id)));
-    assert!(work.configure(stable, false).is_none());
+    assert!(!work.cancel_automatic_check());
     assert!(!work.begin_check(None));
     assert!(matches!(work.activity, Activity::Checking(Some(owner)) if owner == id));
     work.activity = Activity::Preparing;
-    assert!(work.configure(stable, false).is_none());
+    assert!(!work.cancel_automatic_check());
     assert!(!work.begin_check(Some(id)));
     assert!(matches!(work.activity, Activity::Preparing));
 }
 
 #[test]
-fn update_channel_switch_rejects_late_success_and_failure_without_resetting_new_work() {
-    use plinth_config::UpdateChannel::{Beta, Stable};
-
-    let mut work = Work {
-        channel: Some(Beta),
-        activity: Activity::Preparing,
-        ..Work::default()
-    };
+fn cancelled_check_rejects_late_results_without_resetting_new_work() {
+    let mut work = Work::default();
+    assert!(work.begin_check(None));
     let epoch = work.epoch;
+    assert!(work.cancel_automatic_check());
     let root = tempfile::tempdir().unwrap();
     let package = Prepared {
         #[cfg(unix)]
@@ -575,9 +540,6 @@ fn update_channel_switch_rejects_late_success_and_failure_without_resetting_new_
         sha256: String::new(),
     };
     let path = package.stage.path.clone();
-    assert!(work.configure(Beta, true).is_none());
-    assert!(work.configure(Stable, true).is_some());
-    assert!(work.configure(Beta, true).is_some());
     assert!(work.begin_check(None));
 
     let discarded = work.finish_preparation(epoch, "0.1.0".into(), Ok(package), |_| {
@@ -598,11 +560,8 @@ fn update_channel_switch_rejects_late_success_and_failure_without_resetting_new_
 }
 
 #[test]
-fn update_restart_requires_a_verified_package_from_this_channel() {
-    use plinth_config::UpdateChannel::{Beta, Stable};
-
+fn disabling_automatic_checks_keeps_the_verified_package_ready() {
     let mut work = Work {
-        channel: Some(Beta),
         item: Some(update_item("0.1.0")),
         activity: Activity::Preparing,
         ..Work::default()
@@ -638,16 +597,6 @@ fn update_restart_requires_a_verified_package_from_this_channel() {
     assert!(work.ready_for("0.1.0"));
     assert!(!work.ready_for("0.1.1"));
     assert!(!work.begin_check(None));
-    assert_eq!(
-        work.configure(Stable, true)
-            .unwrap()
-            .ready
-            .unwrap()
-            .stage
-            .path,
-        path
-    );
-    assert!(!work.ready_for("0.1.0"));
-    assert!(work.ready.is_none());
-    assert!(work.begin_check(None));
+    assert!(!work.cancel_automatic_check());
+    assert!(work.ready_for("0.1.0"));
 }

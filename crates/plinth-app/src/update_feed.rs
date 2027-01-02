@@ -2,52 +2,35 @@
 
 use crate::web::Failure;
 use ed25519_dalek::VerifyingKey;
-use plinth_config::UpdateChannel;
 pub use plinth_update::{public_key, signed_part};
 
-/// Which update channel feeds are configured for the current build.
-#[derive(Debug, Clone, Copy)]
-pub struct AvailableChannels {
-    /// Whether at least one stable feed is configured.
-    pub stable: bool,
-    /// Whether at least one beta feed is configured.
-    pub beta: bool,
+/// The installed build chooses its feed. A missing feed never opts users into another channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateChannel {
+    Stable,
+    Beta,
 }
 
-/// Resolves the channel a build can actually check without silently falling back across channels.
-pub fn resolve_available_channel(
-    requested: UpdateChannel,
-    available: AvailableChannels,
-) -> Option<UpdateChannel> {
-    match (available.stable, available.beta) {
-        (true, true) => Some(requested),
-        (true, false) => Some(UpdateChannel::Stable),
-        (false, true) => Some(UpdateChannel::Beta),
-        (false, false) => None,
+impl UpdateChannel {
+    pub fn installed() -> Self {
+        Self::for_version(plinth_version::VERSION)
+    }
+
+    pub fn for_version(version: &str) -> Self {
+        let release = version.split_once('+').map_or(version, |(v, _)| v);
+        if release.contains('-') {
+            Self::Beta
+        } else {
+            Self::Stable
+        }
     }
 }
 
-/// Returns whether installing `candidate` over `current` lowers the `SemVer` core version.
-///
-/// Sparkle's out-of-process `Autoupdate` helper refuses core-version downgrades with
-/// `SUDowngradeError` (4006), whereas promoting e.g. `0.1.0-beta.7` -> `0.1.0` keeps the same
-/// core version and installs normally.
-#[cfg_attr(
-    not(target_os = "macos"),
-    allow(dead_code, reason = "called only on macOS")
-)]
-pub fn is_core_downgrade(candidate: &str, current: &str) -> bool {
-    plinth_config::compare_versions(candidate, current).is_lt()
-}
-
-/// Returns whether `candidate` should be offered when running `current` on `channel`.
-///
-/// On [`UpdateChannel::Stable`], any stable release ranks above a prerelease so beta users can
-/// return to the latest stable build. Within the same channel, versions strictly advance.
-pub fn offer_update(candidate: &str, current: &str, channel: UpdateChannel) -> bool {
-    (channel != UpdateChannel::Stable
+/// Prereleases can graduate to a newer stable build. Once installed, it follows Stable.
+pub fn offer_update(candidate: &str, current: &str) -> bool {
+    (UpdateChannel::for_version(current) == UpdateChannel::Beta
         || UpdateChannel::for_version(candidate) == UpdateChannel::Stable)
-        && plinth_config::compare_versions_for_channel(current, candidate, channel).is_lt()
+        && plinth_config::compare_versions(current, candidate).is_lt()
 }
 
 /// A failed mirror must not hide a signature failure from another mirror.
@@ -111,66 +94,21 @@ mod tests {
     use plinth_update::SPARKLE_NS;
 
     #[test]
-    fn resolve_available_channel_avoids_silent_cross_channel_fallback_when_both_exist() {
-        assert_eq!(
-            resolve_available_channel(
-                UpdateChannel::Stable,
-                AvailableChannels {
-                    stable: true,
-                    beta: true,
-                },
-            ),
-            Some(UpdateChannel::Stable)
-        );
-        assert_eq!(
-            resolve_available_channel(
-                UpdateChannel::Beta,
-                AvailableChannels {
-                    stable: true,
-                    beta: true,
-                },
-            ),
-            Some(UpdateChannel::Beta)
-        );
-        assert_eq!(
-            resolve_available_channel(
-                UpdateChannel::Beta,
-                AvailableChannels {
-                    stable: true,
-                    beta: false,
-                },
-            ),
-            Some(UpdateChannel::Stable)
-        );
-        assert_eq!(
-            resolve_available_channel(
-                UpdateChannel::Stable,
-                AvailableChannels {
-                    stable: false,
-                    beta: true,
-                },
-            ),
-            Some(UpdateChannel::Beta)
-        );
-        assert_eq!(
-            resolve_available_channel(
-                UpdateChannel::Stable,
-                AvailableChannels {
-                    stable: false,
-                    beta: false,
-                },
-            ),
-            None
-        );
-    }
-
-    #[test]
-    fn core_downgrade_distinguishes_same_core_promotion_from_lower_versions() {
-        assert!(!is_core_downgrade("0.1.0", "0.1.0-beta.7"));
-        assert!(!is_core_downgrade("0.1.0-beta.7", "0.1.0-beta.6"));
-        assert!(is_core_downgrade("0.0.11", "0.1.0-beta.7"));
-        assert!(is_core_downgrade("0.1.0", "0.2.0-beta.1"));
-        assert!(is_core_downgrade("0.1.0", "0.1.1-beta.1"));
+    fn updates_follow_the_installed_build_through_beta_graduation() {
+        use UpdateChannel::{Beta, Stable};
+        let beta = "0.1.7-beta.2";
+        let stable = "0.1.7";
+        assert_eq!(UpdateChannel::for_version(beta), Beta);
+        assert!(!offer_update("0.1.6", beta));
+        assert!(!offer_update("0.1.7-beta.1", beta));
+        assert!(offer_update("0.1.7-beta.3", beta));
+        assert!(offer_update(stable, beta));
+        assert_eq!(UpdateChannel::for_version(stable), Stable);
+        assert_eq!(UpdateChannel::for_version("0.1.7+build-2"), Stable);
+        assert!(!offer_update(stable, stable));
+        assert!(!offer_update("0.1.6", stable));
+        assert!(!offer_update("0.1.8-beta.1", stable));
+        assert!(offer_update("0.1.8", stable));
     }
 
     #[test]

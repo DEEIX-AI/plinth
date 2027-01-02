@@ -636,7 +636,8 @@ impl App {
             #[cfg(target_os = "macos")]
             UserEvent::QuickLook(event) => self.handle_quick_look_event(event),
             UserEvent::Shell(event) => self.handle_shell_event(event),
-            UserEvent::Update(event) => self.handle_update_event(event),
+            #[cfg(target_os = "macos")]
+            UserEvent::CheckForUpdates => self.check_updates_from_menu(),
             #[cfg(target_os = "macos")]
             UserEvent::Install(event) => self.handle_install_event(event),
             #[cfg(not(target_arch = "wasm32"))]

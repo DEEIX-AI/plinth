@@ -15,7 +15,7 @@ use plinth_update::Item;
 
 use crate::plinth::{PackageError, UpdateState, WindowKey};
 use crate::update_feed::{
-    offer_update, public_key, remember_failure, resolve_available_channel, verify_appcast,
+    UpdateChannel, offer_update, public_key, remember_failure, verify_appcast,
 };
 use crate::web::{Failure, fetch};
 #[cfg(unix)]
@@ -65,18 +65,10 @@ struct ChannelFeeds {
 }
 
 impl ChannelFeeds {
-    fn is_empty(&self) -> bool {
-        self.stable.is_empty() && self.beta.is_empty()
-    }
-
-    fn has_both(&self) -> bool {
-        !self.stable.is_empty() && !self.beta.is_empty()
-    }
-
-    fn exact(&self, channel: plinth_config::UpdateChannel) -> &[String] {
+    fn exact(&self, channel: UpdateChannel) -> &[String] {
         match channel {
-            plinth_config::UpdateChannel::Stable => &self.stable,
-            plinth_config::UpdateChannel::Beta => &self.beta,
+            UpdateChannel::Stable => &self.stable,
+            UpdateChannel::Beta => &self.beta,
         }
     }
 }
@@ -115,8 +107,7 @@ enum Activity {
 /// 更新器进行中的任务与已找到的更新包。
 #[derive(Default)]
 struct Work {
-    /// 当前通道和它的代次。切回同一通道也不能接受之前的下载结果。
-    channel: Option<plinth_config::UpdateChannel>,
+    /// 关闭自动检查时作废正在进行的后台请求。
     epoch: u64,
     /// 是否有检查或下载正在进行；同一时间只进行一项任务。
     activity: Activity,
@@ -135,26 +126,18 @@ impl Work {
                 .is_some_and(|item| item.version == version)
     }
 
-    /// 切换通道或撤销尚未完成的定时检查。手动检查和已开始的下载不受自动检查开关影响。
-    fn configure(
-        &mut self,
-        channel: plinth_config::UpdateChannel,
-        automatic: bool,
-    ) -> Option<Self> {
-        if self.channel == Some(channel)
-            && (automatic || !matches!(self.activity, Activity::Checking(None)))
-        {
-            return None;
+    /// 只撤销尚未完成的定时检查，保留手动检查和已开始的下载。
+    fn cancel_automatic_check(&mut self) -> bool {
+        if !matches!(self.activity, Activity::Checking(None)) {
+            return false;
         }
-        let next = Self {
-            channel: Some(channel),
-            epoch: self.epoch.wrapping_add(1),
-            ..Self::default()
-        };
-        Some(std::mem::replace(self, next))
+        self.epoch = self.epoch.wrapping_add(1);
+        self.activity = Activity::Idle;
+        self.item = None;
+        true
     }
 
-    /// 核对代次、记录暂存包、发送事件必须与切换通道互斥。过期的包交给调用者清理。
+    /// 在锁内核对代次并记录暂存包，过期的包交给调用者清理。
     fn finish_preparation(
         &mut self,
         epoch: u64,
@@ -194,34 +177,29 @@ impl Work {
 
 static UPDATER: OnceLock<Updater> = OnceLock::new();
 static WORK: Mutex<Work> = Mutex::new(Work {
-    channel: None,
     epoch: 0,
     activity: Activity::Idle,
     item: None,
     ready: None,
 });
 
-/// 当前构建是否同时包含稳定版与测试版两个更新源。
-pub fn has_both_channels() -> bool {
-    UPDATER.get().is_some_and(|u| u.feeds.has_both())
-}
-
-/// 已排入事件队列的 Ready 可能先于切换通道发出，重启前以仍持有的安装包为准。
+/// 重启前核对仍持有的安装包。
 pub fn ready_for(version: &str) -> bool {
     work(|w| w.ready_for(version))
 }
 
-/// 切换应用内更新检查所使用的通道（稳定版 / 测试版），并清理非当前通道遗留的检测结果或待装包。
-pub fn configure(channel: plinth_config::UpdateChannel, automatic: bool) {
-    let discarded = work(|w| {
-        let previous = w.configure(channel, automatic)?;
-        if let Some(updater) = UPDATER.get() {
-            (updater.hooks.found)(None);
-            report(UpdateState::Idle);
-        }
-        previous.ready
-    });
-    drop(discarded);
+/// 关闭自动检查时取消仍在进行的后台检查。
+pub fn configure(automatic: bool) {
+    if !automatic {
+        work(|w| {
+            if w.cancel_automatic_check()
+                && let Some(updater) = UPDATER.get()
+            {
+                (updater.hooks.found)(None);
+                report(UpdateState::Idle);
+            }
+        });
+    }
 }
 
 /// 返回是否启用了更新检查。
@@ -239,7 +217,7 @@ pub fn start(
     let Some(key) = option_env!("PLINTH_UPDATE_PUBLIC_KEY").and_then(public_key) else {
         return false;
     };
-    if feeds.is_empty() {
+    if feeds.exact(UpdateChannel::installed()).is_empty() {
         return false;
     }
     let target = platform::locate();
@@ -290,8 +268,7 @@ pub fn delivery() -> Option<Delivery> {
 fn effective_delivery(base: Delivery, item: Option<&Item>) -> Delivery {
     if let Some(item) = item
         && matches!(base, Delivery::Pacman | Delivery::Scoop)
-        && plinth_config::UpdateChannel::for_version(&item.version)
-            == plinth_config::UpdateChannel::Beta
+        && UpdateChannel::for_version(&item.version) == UpdateChannel::Beta
     {
         return Delivery::Download;
     }
@@ -327,7 +304,7 @@ fn from_scoop(exe: &Path) -> bool {
     has("scoop-install.json") || (has("install.json") && has("manifest.json"))
 }
 
-/// 只为定时检查找到的正常升级自动准备安装包，切换通道导致的降级仍需用户确认。
+/// 只为定时检查找到的新版自动准备安装包。
 fn prepare_automatically(delivery: Delivery, manual: bool, version: &str, current: &str) -> bool {
     delivery == Delivery::Install
         && !manual
@@ -339,36 +316,27 @@ pub fn check(requester: Option<WindowKey>) {
     let Some(updater) = UPDATER.get() else {
         return;
     };
-    let Some((channel, epoch)) = work(|w| {
-        let channel = resolve_available_channel(
-            w.channel.unwrap_or_else(|| {
-                plinth_config::UpdateChannel::for_version(plinth_version::VERSION)
-            }),
-            crate::update_feed::AvailableChannels {
-                stable: !updater.feeds.stable.is_empty(),
-                beta: !updater.feeds.beta.is_empty(),
-            },
-        )?;
+    let channel = UpdateChannel::installed();
+    let Some(epoch) = work(|w| {
         if !w.begin_check(requester) {
             return None;
         }
         report(UpdateState::Checking);
-        Some((channel, w.epoch))
+        Some(w.epoch)
     }) else {
         return;
     };
     let feeds = updater.feeds.exact(channel).to_vec();
     std::thread::spawn(move || {
         // `Err` 是各通道都失败的原因；`Ok(None)` 表示没有符合当前通道的可用更新。
-        let newer = check_feeds(&feeds, &updater.key, channel).map(|item| {
-            offer_update(&item.version, plinth_version::VERSION, channel).then_some(item)
-        });
+        let newer = check_feeds(&feeds, &updater.key, channel)
+            .map(|item| offer_update(&item.version, plinth_version::VERSION).then_some(item));
         // 机器级 MSI 会在退出时请求管理员权限，须先由用户主动选择更新。
         #[cfg(windows)]
         let silent = platform::current_kind() == Some(platform::Kind::Nsis);
         #[cfg(not(windows))]
         let silent = true;
-        // 通道切换会清空旧检查，迟到的结果不能清空新任务或给新通道弹错。
+        // 迟到的后台检查结果不能清空新任务或弹错。
         let prepare = work(|w| {
             if w.epoch != epoch {
                 return None;
@@ -394,7 +362,7 @@ pub fn check(requester: Option<WindowKey>) {
                                     plinth_version::VERSION,
                                 ) =>
                         {
-                            // 在同一把锁内认领本次任务，避免切换通道后误用另一条源的包。
+                            // 在同一把锁内认领任务，避免重复下载。
                             (updater.hooks.found)(None);
                             w.activity = Activity::Preparing;
                             report(UpdateState::Downloading(item.version.clone(), 0));
@@ -509,7 +477,7 @@ fn parse_feeds(channels: &str) -> ChannelFeeds {
 fn check_feeds(
     feeds: &[String],
     key: &VerifyingKey,
-    channel: plinth_config::UpdateChannel,
+    channel: UpdateChannel,
 ) -> Result<Item, Failure> {
     #[cfg(windows)]
     let installer = platform::current_kind().map(|kind| kind.name());

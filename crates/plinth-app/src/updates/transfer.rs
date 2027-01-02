@@ -204,7 +204,7 @@ fn watch(
         if !should_commit() {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "更新通道已切换"));
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "更新下载已取消"));
         }
         let done = std::fs::metadata(path).map_or(0, |m| m.len());
         if length > 0 && done > length {
